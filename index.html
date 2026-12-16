@@ -1,0 +1,2196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>今天先吃哪个</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Noto+Sans+SC:wght@400;600;700&display=swap">
+<style>
+/* Layout: one narrow column like a fridge-door list, split into two views by a fixed bottom tab bar:
+   清单 (summary line, items grouped by tier, each led by a big days-left figure like a price label) and 录入 (add card + 刚录入). */
+:root {
+  --bg: #eef2f0;
+  --surface: #ffffff;
+  --surface-2: #f5f8f6;
+  --line: #d6dfdb;
+  --fg: #16201c;
+  --muted: #5b6a64;
+  --accent: #1d6b57;
+  --accent-fg: #ffffff;
+  --must: #c2410c;
+  --must-tint: #fde7dc;
+  --prio: #a16207;
+  --prio-tint: #fbf0d0;
+  --fine: #2f7a55;
+  --fine-tint: #e0f1e7;
+  --expired: #b42318;
+  --expired-tint: #fbe1de;
+  --pastbest: #7a6a45;
+  --pastbest-tint: #efe9da;
+  --frozen: #2d6a8f;
+  --frozen-tint: #e1eef6;
+  --banner: #fff4d6;
+  --banner-fg: #6b4e00;
+  --shadow: 0 1px 2px rgba(22, 32, 28, .06), 0 4px 16px rgba(22, 32, 28, .06);
+  --backdrop: rgba(10, 16, 14, .45);
+  --font-body: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --r: 14px;
+  --badge-bg: #c2410c;
+  --badge-fg: #ffffff;
+  --tabbar-h: 60px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101513; --surface: #19201d; --surface-2: #1f2824; --line: #2d3833;
+    --fg: #e4ebe7; --muted: #9aaaa3; --accent: #4fb495; --accent-fg: #07130f;
+    --must: #fb8a5b; --must-tint: #3a1f14; --prio: #e7b54a; --prio-tint: #33290f;
+    --fine: #6cc795; --fine-tint: #16301f; --expired: #ff7a6e; --expired-tint: #3d1714;
+    --pastbest: #cbb98d; --pastbest-tint: #2c281c; --frozen: #7cc0ea; --frozen-tint: #142a38;
+    --banner: #3a2f10; --banner-fg: #f3d68a;
+    --shadow: 0 1px 2px rgba(0,0,0,.4); --backdrop: rgba(0,0,0,.6);
+    --badge-bg: #fb8a5b; --badge-fg: #1a0d06;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #101513; --surface: #19201d; --surface-2: #1f2824; --line: #2d3833;
+  --fg: #e4ebe7; --muted: #9aaaa3; --accent: #4fb495; --accent-fg: #07130f;
+  --must: #fb8a5b; --must-tint: #3a1f14; --prio: #e7b54a; --prio-tint: #33290f;
+  --fine: #6cc795; --fine-tint: #16301f; --expired: #ff7a6e; --expired-tint: #3d1714;
+  --pastbest: #cbb98d; --pastbest-tint: #2c281c; --frozen: #7cc0ea; --frozen-tint: #142a38;
+  --banner: #3a2f10; --banner-fg: #f3d68a;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); --backdrop: rgba(0,0,0,.6);
+  --badge-bg: #fb8a5b; --badge-fg: #1a0d06;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  /* Bottom: room for the fixed tab bar and the home indicator, so the last row always scrolls clear of the bar. */
+  padding-block: 20px calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 28px);
+  -webkit-text-size-adjust: 100%;
+}
+.wrap { max-width: 640px; margin: 0 auto; }
+.panel { display: flex; flex-direction: column; gap: 18px; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* header */
+header { display: flex; flex-direction: column; gap: 4px; }
+.eyebrow { font-size: 13px; color: var(--muted); letter-spacing: .04em; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 26px; line-height: 1.25; font-weight: 700; text-wrap: balance; }
+.summary { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 17px; font-weight: 600; }
+.summary span { display: inline-flex; align-items: baseline; gap: 6px; }
+.summary b { font-family: var(--font-num); font-size: 22px; font-variant-numeric: tabular-nums; }
+.summary .s-must b { color: var(--must); }
+.summary .s-prio b { color: var(--prio); }
+.summary .s-fine b { color: var(--fine); }
+.summary .s-exp b { color: var(--expired); }
+.summary .s-pb b { color: var(--pastbest); }
+.summary .zero { color: var(--muted); font-weight: 400; }
+/* v6: 肉还够几顿 — calm muted line; v9 tier 1 (2 meals left) turns it into a small banner-toned note */
+.meat { margin: 2px 0 0; font-size: 15px; color: var(--muted); }
+.meat b { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-weight: 600; color: var(--fg); }
+.meat.low { align-self: flex-start; margin-top: 4px; padding: 6px 12px; border-radius: 10px; background: var(--banner); color: var(--banner-fg); border-left: 3px solid var(--prio); font-weight: 600; }
+.meat.low b { color: inherit; }
+/* v8: the meat line is also the 只看肉 toggle — a button that keeps the line's look (and its low banner) */
+button.meat { display: block; align-self: flex-start; max-width: 100%; min-height: 44px; margin-left: -12px; padding: 6px 12px; border: 0; border-radius: 10px; background: transparent; text-align: left; line-height: 1.4; }
+button.meat.low { margin-left: 0; }
+button.meat:hover { background: var(--surface-2); }
+button.meat.low:hover { background: var(--banner); }
+button.meat.on { background: var(--surface); color: var(--fg); box-shadow: inset 0 0 0 2px var(--accent); }
+button.meat.low.on { background: var(--banner); color: var(--banner-fg); }
+.meat .mode { display: block; font-size: 13px; font-weight: 600; color: var(--accent); }
+.meat.low .mode { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+/* v9: tier 2 (≤ 1 meal) — a warm, quiet card rather than an alarm; the caring line sits on its own row */
+.meat.care { align-self: flex-start; margin-top: 4px; padding: 8px 12px; border-radius: 10px; background: var(--pastbest-tint); color: var(--fg); border-left: 3px solid var(--pastbest); font-weight: 600; }
+.meat.care b { color: inherit; }
+.meat .care-note { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; color: var(--fg); text-wrap: pretty; }
+button.meat.care { margin-left: 0; }
+button.meat.care:hover, button.meat.care.on { background: var(--pastbest-tint); color: var(--fg); }
+.meat.care .mode { text-decoration: underline; text-underline-offset: 3px; }
+.meat-note { margin: 0; align-self: flex-start; padding: 4px 10px; border-radius: 8px; background: var(--must-tint); color: var(--fg); border-left: 3px solid var(--must); font-size: 14px; font-weight: 600; }
+/* v7: 工作日午餐 — five day cells, one quiet summary line; a soft note and the Friday question only when they apply */
+.lunch { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.l-days, .l-pick, .m-btns { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.l-pick { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.l-day { min-height: 44px; min-width: 0; padding: 0 2px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; font-size: 14px; line-height: 1.15; white-space: nowrap; }
+.l-day .d { font-size: 12px; color: var(--muted); }
+.l-day .s { font-weight: 600; }
+.l-day.none .s { color: var(--muted); font-weight: 400; }
+.l-day.t-out { background: var(--fine-tint); border-color: var(--fine-tint); }
+.l-day.t-out .s { color: var(--fine); }
+.l-day.t-delivery, .l-day.t-home { background: var(--surface-2); }
+.l-day.today { border: 2px solid var(--accent); }
+.l-day.today .d, .l-day.today.none .s { color: var(--accent); font-weight: 600; }
+.l-day:disabled { opacity: .45; cursor: default; background: transparent; border-style: dashed; }
+.l-day[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); }
+.l-day[aria-expanded="true"] .d, .l-day[aria-expanded="true"] .s { color: var(--accent-fg); }
+.l-pick button, .m-btns button { min-height: 44px; min-width: 0; padding: 0 4px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); font-size: 14px; line-height: 1.15; }
+.l-pick button[aria-pressed="true"], .m-btns button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.l-pick .clr { color: var(--muted); }
+.l-sum, .m-line { margin: 0; font-size: 13px; color: var(--muted); }
+.l-sum b, .m-line b { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-weight: 600; color: var(--fg); }
+.l-sum .band { display: block; }
+.l-note { margin: 0; align-self: flex-start; padding: 4px 10px; border-radius: 8px; background: var(--banner); color: var(--banner-fg); border-left: 3px solid var(--prio); font-size: 14px; font-weight: 600; }
+.m-q { margin: 2px 0 0; font-size: 14px; font-weight: 600; }
+.m-btns button { display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-num); font-size: 16px; font-weight: 600; }
+.m-btns button small { font-family: var(--font-body); font-size: 10px; font-weight: 400; color: var(--muted); }
+.m-line .trend { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.m-line .link-btn { min-height: 44px; margin: 0; vertical-align: middle; }
+
+.banner { background: var(--banner); color: var(--banner-fg); border-radius: 10px; padding: 10px 14px; font-size: 14px; }
+
+/* add card */
+.add { background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.add h2 { margin: 0; font-size: 15px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label, .field .lbl { font-size: 13px; color: var(--muted); }
+input[type="text"], input[type="date"], input[type="number"] {
+  width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface-2); font-size: 17px;
+}
+input[type="date"] { font-family: var(--font-num); }
+.row2 { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; }
+@media (max-width: 480px) { .row2 { grid-template-columns: 1fr; } .row2 .seg { display: grid; } }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); font-size: 14px; }
+.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+/* v11: group chips in the add form / edit sheet: 44px targets, tap again to deselect. */
+.gchips .chip { min-height: 44px; min-width: 44px; padding: 4px 14px; white-space: nowrap; }
+.seg { display: inline-grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface-2); }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 48px; padding: 2px 12px; cursor: pointer; font-size: 14px; line-height: 1.2; text-align: center; }
+.seg label small { font-size: 11px; color: var(--muted); }
+.seg input:checked + label { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.seg input:checked + label small { color: inherit; opacity: .85; }
+.seg input:focus-visible + label { outline: 3px solid var(--accent); outline-offset: -3px; }
+.btn-primary { min-height: 50px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 17px; padding: 0 20px; }
+.form-msg { font-size: 14px; color: var(--expired); min-height: 0; }
+.add-foot { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.add-foot .hint { font-size: 13px; color: var(--muted); }
+@media (max-width: 480px) { .add-foot .hint { display: none; } .add-foot .btn-primary { flex: 1 1 auto; } }
+
+/* v2: presets (Core rows + 常买), portions */
+.add-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.link-btn { min-height: 36px; padding: 0 8px; margin-right: -8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.presets { display: flex; flex-direction: column; gap: 5px; }
+.prow { display: grid; grid-template-columns: 2.6em 1fr; gap: 6px; align-items: start; }
+.plabel { font-size: 12px; color: var(--muted); padding-top: 7px; letter-spacing: .04em; overflow-wrap: anywhere; line-height: 1.25; }
+.pchips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.pchip { min-height: 32px; padding: 2px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); font-size: 14px; line-height: 1.2; }
+.pchip .d { font-family: var(--font-num); font-size: 11px; color: var(--muted); margin-left: 4px; }
+.sat { display: inline-flex; }
+.sat .pchip { border-style: dashed; border-radius: 8px 0 0 8px; }
+.sat .pin { min-height: 32px; min-width: 30px; padding: 0 6px; border: 1px dashed var(--line); border-left: 0; border-radius: 0 8px 8px 0; background: var(--surface-2); font-size: 12px; }
+.phint { margin: 0; font-size: 13px; color: var(--muted); }
+.name-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
+.stepper { display: inline-grid; grid-template-columns: 40px 2em 40px; align-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); overflow: hidden; }
+.stepper button { min-height: 46px; border: 0; background: transparent; font-size: 20px; line-height: 1; }
+.stepper button:disabled { opacity: .35; cursor: default; }
+.stepper output { text-align: center; font-family: var(--font-num); font-weight: 600; font-size: 17px; font-variant-numeric: tabular-nums; }
+.date-note { font-size: 13px; color: var(--muted); }
+.date-note.pick { margin-top: 0; padding: 5px 10px; border-radius: 8px; background: var(--banner); color: var(--banner-fg); font-weight: 600; font-size: 14px; }
+.field.need input[type="date"] { border-color: var(--prio); box-shadow: 0 0 0 2px var(--prio-tint); }
+/* Date field: iOS Safari draws an empty date input as a blank box, so an overlay names the action until a date is set.
+   The overlay ignores pointer events, so every tap lands on the native input underneath. */
+.date-wrap { position: relative; }
+.date-ph { position: absolute; inset: 1px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 9px;
+  background: var(--surface-2); color: var(--accent); font-size: 16px; font-weight: 600; pointer-events: none; }
+.date-ph svg { flex: none; }
+.date-wrap:not(.is-empty) .date-ph { display: none; }
+/* Mouse/keyboard browsers type into the field's own segments, so step aside while it has focus.
+   Touch browsers open a picker sheet instead; there the overlay stays until a date is set. */
+@media (hover: hover) and (pointer: fine) { .date-wrap:focus-within .date-ph { display: none; } }
+.date-wrap.is-empty input[type="date"] { border-style: dashed; border-color: var(--accent); }
+.field.need .date-wrap.is-empty input[type="date"] { border-color: var(--prio); }
+/* Quick dates: four even columns, absolute day on top, relative count underneath. */
+.qchips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 2px; }
+.qchip { min-height: 44px; padding: 3px 4px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; min-width: 0; }
+.qchip .m { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.qchip .s { font-family: var(--font-num); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.qchip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.qchip[aria-pressed="true"] .s { color: inherit; opacity: .85; }
+.qty { font-family: var(--font-num); font-weight: 600; font-size: 16px; color: var(--muted); margin-left: 6px; }
+.mlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.mrow .body { flex: 1 1 120px; }
+.mrow .name { font-size: 16px; }
+.mrow.editing { outline: 2px solid var(--accent); }
+.mbtn { min-height: 40px; min-width: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; }
+.mbtn:disabled { opacity: .35; cursor: default; }
+.mbtn.armed { background: var(--expired); border-color: var(--expired); color: var(--surface); }
+.sheet .sec { margin: 4px 0 0; font-size: 14px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+.days-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+@media (max-width: 420px) { .days-row { grid-template-columns: 1fr; } }
+/* Phone: keep the add button within reach when Core has several groups. */
+@media (max-width: 480px) {
+  .add { gap: 8px; }
+  .presets { gap: 4px; }
+  .pchip, .sat .pin { min-height: 30px; }
+  .plabel { padding-top: 6px; }
+}
+
+/* groups */
+#list { display: flex; flex-direction: column; gap: 22px; }
+.group { display: flex; flex-direction: column; gap: 8px; }
+.group-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.group-h h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.group-h .count { font-family: var(--font-num); font-size: 15px; color: var(--muted); }
+.group-h p { margin: 0; font-size: 13px; color: var(--muted); flex-basis: 100%; }
+.g-expired h2 { color: var(--expired); }
+.g-must h2 { color: var(--must); }
+.g-prio h2 { color: var(--prio); }
+.g-pastbest h2 { color: var(--pastbest); }
+.g-fine h2 { color: var(--fine); }
+
+.items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.item { background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); padding: 12px; display: grid; grid-template-columns: 64px 1fr; gap: 4px 12px; }
+.tag { grid-row: span 2; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 64px; text-align: center; line-height: 1.1; }
+.tag .n { font-family: var(--font-num); font-weight: 600; font-size: 26px; font-variant-numeric: tabular-nums; }
+.tag .u { font-size: 12px; margin-top: 2px; }
+.t-expired .tag { background: var(--expired-tint); color: var(--expired); }
+.t-must .tag { background: var(--must-tint); color: var(--must); }
+.t-priority .tag { background: var(--prio-tint); color: var(--prio); }
+.t-past-best .tag { background: var(--pastbest-tint); color: var(--pastbest); }
+.t-fine .tag { background: var(--fine-tint); color: var(--fine); }
+.body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.name { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.meta .kind { font-weight: 600; color: var(--fg); }
+.warn { font-size: 14px; font-weight: 600; }
+.t-expired .warn { color: var(--expired); }
+.t-past-best .warn { color: var(--pastbest); }
+.acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.act { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); font-size: 15px; }
+.act.eat { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 700; }
+.act.more { padding: 0 12px; color: var(--muted); }
+/* v5: thawed rows show this in place of 冻起来 (no refreeze) */
+.act-note { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 380px) { .item { grid-template-columns: 56px 1fr; } .acts { grid-column: 1 / -1; } }
+
+.empty { background: var(--surface); border-radius: var(--r); padding: 22px 18px; text-align: center; color: var(--muted); box-shadow: var(--shadow); }
+.empty strong { display: block; color: var(--fg); font-size: 18px; margin-bottom: 4px; }
+
+/* frozen */
+details.frozen { background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); }
+details.frozen summary { list-style: none; cursor: pointer; padding: 14px; min-height: 50px; display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--frozen); }
+details.frozen summary::-webkit-details-marker { display: none; }
+details.frozen summary::after { content: "展开"; margin-left: auto; font-size: 13px; font-weight: 400; color: var(--muted); }
+details.frozen[open] summary::after { content: "收起"; }
+.frozen-list { list-style: none; margin: 0; padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+.frow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--frozen-tint); }
+.frow .body { flex: 1 1 140px; }
+.frow .acts { margin: 0; }
+
+footer { font-size: 13px; color: var(--muted); text-align: center; }
+
+/* 刚录入 (this visit's adds, newest first) */
+.recent { display: flex; flex-direction: column; gap: 8px; }
+.recent-head { display: flex; align-items: baseline; gap: 10px; }
+.recent-head h2 { margin: 0; font-size: 15px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+.recent-head h2:focus { outline: none; }
+.recent-head .count { font-family: var(--font-num); font-size: 14px; color: var(--muted); }
+.recent-empty { margin: 0; font-size: 14px; color: var(--muted); }
+.rrow { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.rrow .body { flex: 1 1 auto; }
+.rrow .name { font-size: 17px; }
+.rrow.is-frozen .meta { color: var(--frozen); }
+.empty .btn-primary { margin-top: 14px; min-width: 160px; }
+
+/* bottom tab bar: spans the width (side gutter + home-indicator inset), content centred at the column width */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  background: var(--surface); border-top: 1px solid var(--line);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.tabbar-in { max-width: 640px; height: var(--tabbar-h); margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; }
+.tab { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border: 0; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.2; }
+.tab svg { display: block; }
+.tab .ico { position: relative; display: inline-flex; }
+.tab[aria-selected="true"] { color: var(--accent); }
+.tab[aria-selected="true"]::before { content: ""; position: absolute; top: -1px; left: 50%; width: 36px; margin-left: -18px; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
+.tab:focus-visible { outline-offset: -3px; border-radius: 10px; }
+.badge { position: absolute; top: -7px; left: 15px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
+  background: var(--badge-bg); color: var(--badge-fg); box-shadow: 0 0 0 2px var(--surface);
+  font-family: var(--font-num); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+/* Touch: while the keyboard is up the bar would ride above it or jump mid-screen, so it steps aside. */
+body.typing .tabbar { display: none; }
+
+/* toast: sits above the tab bar */
+.toast {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; justify-content: center; pointer-events: none;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom, 0px));
+}
+body.typing .toast { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+.toast-in { pointer-events: auto; display: flex; align-items: center; gap: 12px; max-width: 560px; width: 100%; background: var(--fg); color: var(--bg); border-radius: 12px; padding: 8px 8px 8px 16px; box-shadow: var(--shadow); }
+.toast-in span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-in button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-weight: 700; }
+
+/* sheet */
+.sheet { position: fixed; inset: 0; z-index: 40; background: var(--backdrop); display: flex; align-items: flex-end; justify-content: center; }
+.sheet-in {
+  background: var(--surface); width: 100%; max-width: 520px; border-radius: 18px 18px 0 0;
+  padding: 18px max(16px, env(safe-area-inset-left, 0px)) calc(18px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 12px; max-height: 90%; overflow-y: auto;
+}
+@media (min-width: 600px) { .sheet { align-items: center; } .sheet-in { border-radius: 18px; } }
+.sheet h3 { margin: 0; font-size: 19px; }
+.sheet .sub { margin: 0; color: var(--muted); font-size: 14px; }
+.sheet-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.sheet-acts .btn-primary { flex: 1 1 140px; }
+.btn-ghost { min-height: 50px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
+.btn-danger { min-height: 50px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--expired); background: transparent; color: var(--expired); font-weight: 600; }
+.btn-danger.armed { background: var(--expired); color: var(--surface); }
+.preview { font-size: 14px; color: var(--muted); }
+.preview b { color: var(--fg); font-family: var(--font-num); }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-in { animation: up .18s ease-out; }
+  .toast-in { animation: up .15s ease-out; }
+  @keyframes up { from { transform: translateY(12px); opacity: .6; } to { transform: none; opacity: 1; } }
+}
+</style>
+
+<div class="wrap">
+  <div class="panel" id="panel-list" role="tabpanel" aria-labelledby="tab-list">
+    <header>
+      <div class="eyebrow"><span id="today-label">今天</span><span id="sync-label"></span></div>
+      <h1>今天先吃哪个</h1>
+      <div class="summary" id="summary" aria-live="polite"></div>
+      <button type="button" class="meat" id="meat" aria-pressed="false" aria-live="polite" hidden></button>
+      <p class="meat-note" id="meat-note" aria-live="polite" hidden></p>
+      <section class="lunch" id="lunch" aria-label="工作日午餐" hidden>
+        <div class="l-days" id="l-days" role="group" aria-label="这周工作日的午餐，点一天记一下"></div>
+        <div class="l-pick" id="l-pick" role="group" hidden></div>
+        <p class="l-sum" id="l-sum" aria-live="polite"></p>
+        <p class="l-note" id="l-note" aria-live="polite" hidden></p>
+        <div id="mood" hidden></div>
+      </section>
+    </header>
+
+    <div class="banner" id="banner" hidden></div>
+
+    <main id="list" aria-live="polite"></main>
+
+    <details class="frozen" id="frozen" hidden>
+      <summary id="frozen-sum">冷冻</summary>
+      <ul class="frozen-list" id="frozen-list"></ul>
+    </details>
+
+    <footer id="foot">必须行权：use-by 前一天和当天 · 优先行权：还剩 2–3 天 · 安心：4 天以上</footer>
+  </div>
+
+  <div class="panel" id="panel-add" role="tabpanel" aria-labelledby="tab-add" hidden>
+    <form class="add" id="add-form" autocomplete="off" novalidate>
+      <div class="add-head">
+        <h2>添加食物</h2>
+        <button type="button" class="link-btn" id="manage-btn">管理常用</button>
+      </div>
+      <div class="presets" id="presets" aria-label="常用食物，点一下填好名称和类型"></div>
+      <div class="name-row">
+        <div class="field">
+          <label for="add-name">名称</label>
+          <input type="text" id="add-name" maxlength="60" placeholder="例如：鸡胸肉、酸奶、菠菜" enterkeyhint="done" list="name-suggest">
+          <datalist id="name-suggest"></datalist>
+        </div>
+        <div class="field">
+          <span class="lbl" id="qty-lbl">份数</span>
+          <div class="stepper" role="group" aria-labelledby="qty-lbl">
+            <button type="button" id="qty-dec" aria-label="少一份">−</button>
+            <output id="qty-out" aria-live="polite">1</output>
+            <button type="button" id="qty-inc" aria-label="多一份">+</button>
+          </div>
+        </div>
+      </div>
+      <div class="field">
+        <span class="lbl" id="add-group-lbl">分组 · 可不选（选「肉」「熟食」才算进肉还够几顿）</span>
+        <div id="add-groups"></div>
+      </div>
+      <div class="row2">
+        <div class="field" id="date-field">
+          <label for="add-date" id="add-date-lbl">包装上的 Use by 日期</label>
+          <div class="date-wrap is-empty" id="date-wrap">
+            <input type="date" id="add-date" required>
+            <span class="date-ph" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M7 2.5v4M13 2.5v4"/></svg>点这里选日期</span>
+          </div>
+          <div class="date-note" id="date-note" aria-live="polite" hidden></div>
+          <div class="chips qchips" id="add-chips" role="group" aria-label="快速选日期"></div>
+        </div>
+        <div class="field">
+          <span class="lbl" id="kind-lbl">标签类型</span>
+          <div class="seg" role="radiogroup" aria-labelledby="kind-lbl">
+            <input type="radio" name="add-kind" id="add-kind-useby" value="use-by" checked>
+            <label for="add-kind-useby">Use by<small>到期别吃</small></label>
+            <input type="radio" name="add-kind" id="add-kind-bb" value="best-before">
+            <label for="add-kind-bb">Best before<small>最佳期</small></label>
+          </div>
+        </div>
+      </div>
+      <div class="form-msg" id="add-msg" role="alert"></div>
+      <div class="add-foot">
+        <span class="hint">按回车直接添加，可以连续录入</span>
+        <button type="submit" class="btn-primary" id="add-btn">添加</button>
+      </div>
+    </form>
+
+    <section class="recent" aria-labelledby="recent-h">
+      <div class="recent-head"><h2 id="recent-h" tabindex="-1">刚录入</h2><span class="count" id="recent-count"></span></div>
+      <p class="recent-empty" id="recent-empty">这次添加的会列在这里，录错了可以直接删掉。</p>
+      <ul class="mlist" id="recent-list"></ul>
+    </section>
+  </div>
+</div>
+
+<nav class="tabbar" aria-label="切换页面">
+  <div class="tabbar-in" role="tablist" aria-label="页面">
+    <button type="button" class="tab" role="tab" id="tab-list" aria-label="清单" aria-controls="panel-list" aria-selected="true">
+      <span class="ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg><span class="badge" id="tab-badge" aria-hidden="true" hidden></span></span>
+      <span>清单</span>
+    </button>
+    <button type="button" class="tab" role="tab" id="tab-add" aria-label="录入" aria-controls="panel-add" aria-selected="false" tabindex="-1">
+      <span class="ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg></span>
+      <span>录入</span>
+    </button>
+  </div>
+</nav>
+
+<div class="toast" id="toast" hidden><div class="toast-in"><span id="toast-text"></span><button type="button" id="toast-undo">撤销</button></div></div>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-in" role="dialog" aria-modal="true" aria-labelledby="sheet-title" id="sheet-in"></div>
+</div>
+
+<script>
+/* ===== @pure-begin : date + classification logic (extracted verbatim by test/extract.js) ===== */
+const MUST_DAYS = 1;       // use-by: days_left <= 1 → 必须行权
+const PRIORITY_DAYS = 3;   // days_left <= 3 → 优先行权
+const DAY_MS = 86400000;
+
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+function fmtISO(y, m, d) { return String(y).padStart(4, "0") + "-" + pad2(m) + "-" + pad2(d); }
+
+function isISODate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split("-").map(Number);
+  if (y < 1000 || m < 1 || m > 12 || d < 1) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+// Calendar-date serial number. Uses UTC on the date's own Y/M/D, so no
+// local-time DST offset can ever enter the arithmetic.
+function dayNumber(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return Math.round(Date.UTC(y, m - 1, d) / DAY_MS);
+}
+function fromDayNumber(n) {
+  const dt = new Date(n * DAY_MS);
+  return fmtISO(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+// Today's date as the viewer's own clock shows it (local time zone).
+function localToday(now) {
+  const t = now || new Date();
+  return fmtISO(t.getFullYear(), t.getMonth() + 1, t.getDate());
+}
+function addDays(iso, n) { return fromDayNumber(dayNumber(iso) + n); }
+function daysLeft(expiryISO, todayISO) { return dayNumber(expiryISO) - dayNumber(todayISO); }
+
+// Tiers: "expired" | "must" | "priority" | "fine" (use-by)
+//        "past-best" | "priority" | "fine"     (best-before never becomes "must")
+function classify(kind, dl) {
+  if (kind === "best-before") {
+    if (dl < 0) return "past-best";
+    if (dl <= PRIORITY_DAYS) return "priority";
+    return "fine";
+  }
+  if (dl < 0) return "expired";
+  if (dl <= MUST_DAYS) return "must";
+  if (dl <= PRIORITY_DAYS) return "priority";
+  return "fine";
+}
+
+// After opening: eat within n days, but never later than the printed date.
+function openedExpiry(currentISO, todayISO, n) {
+  const cap = addDays(todayISO, n);
+  if (!isISODate(currentISO)) return cap;
+  return dayNumber(currentISO) <= dayNumber(cap) ? currentISO : cap;
+}
+
+const TIER_ORDER = ["expired", "must", "past-best", "priority", "fine"];
+
+// Active items → [{tier, items:[{...item, dl, tier}]}] in tier order, each sorted by days_left asc.
+function groupActive(items, todayISO) {
+  const rows = items
+    .filter(it => it.status !== "frozen" && isISODate(it.date))
+    .map(it => {
+      const kind = it.kind === "best-before" ? "best-before" : "use-by";
+      const dl = daysLeft(it.date, todayISO);
+      return Object.assign({}, it, { kind, dl, tier: classify(kind, dl) });
+    })
+    .sort((a, b) => a.dl - b.dl || String(a.name).localeCompare(String(b.name), "zh") || String(a.createdAt).localeCompare(String(b.createdAt)));
+  return TIER_ORDER.map(tier => ({ tier, items: rows.filter(r => r.tier === tier) })).filter(g => g.items.length);
+}
+
+function summarize(items, todayISO) {
+  const c = { expired: 0, must: 0, "past-best": 0, priority: 0, fine: 0, frozen: 0 };
+  for (const it of items) {
+    if (it.status === "frozen") { c.frozen++; continue; }
+    if (!isISODate(it.date)) continue;
+    const kind = it.kind === "best-before" ? "best-before" : "use-by";
+    c[classify(kind, daysLeft(it.date, todayISO))]++;
+  }
+  return c;
+}
+
+// ---------- v2: names, presets (Core + Satellite), portions ----------
+const SAT_LIMIT = 6;
+const QTY_MAX = 99;
+const PRESET_DAYS_MAX = 365;
+const DEFAULT_GROUP = "其他";
+const DOC_ID_RE = /^[A-Za-z0-9_\-.~:@+]{1,200}$/;
+
+// Name key for dedupe: NFKC (full-width → half-width, U+3000 → space), trim, collapse spaces, lowercase.
+function normName(s) {
+  let t = String(s == null ? "" : s);
+  if (typeof t.normalize === "function") t = t.normalize("NFKC");
+  return t.replace(/\s+/g, " ").trim().toLowerCase();
+}
+function utf8Bytes(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length && s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (s.charCodeAt(i + 1) - 0xDC00); i++;
+    } else if (c >= 0xD800 && c <= 0xDFFF) c = 0xFFFD;
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return out;
+}
+const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+function base64url(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
+    s += B64URL[(n >> 18) & 63] + B64URL[(n >> 12) & 63];
+    if (i + 1 < bytes.length) s += B64URL[(n >> 6) & 63];
+    if (i + 2 < bytes.length) s += B64URL[n & 63];
+  }
+  return s;
+}
+function fnv1a(bytes) {
+  let h = 0x811c9dc5;
+  for (const b of bytes) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+// History doc id: "n" + base64url(UTF-8 of normName). Very long names: first 160 chars + "." + FNV-1a
+// ("." never occurs in base64url, so the two forms cannot collide). Always ≤ 170 chars of [A-Za-z0-9_\-.].
+function nameId(name) {
+  const n = normName(name);
+  if (!n) return null;
+  const bytes = utf8Bytes(n);
+  const enc = base64url(bytes);
+  return "n" + (enc.length <= 180 ? enc : enc.slice(0, 160) + "." + fnv1a(bytes));
+}
+
+// Portions. Missing / invalid qty (v1 items) reads as 1.
+function normQty(q) {
+  const n = typeof q === "string" && q.trim() !== "" ? Number(q) : q;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 ? Math.min(n, QTY_MAX) : 1;
+}
+// One portion eaten: the new body, or null when the last portion is gone (remove the item).
+function eatPortion(item) {
+  const q = normQty(item && item.qty);
+  return q > 1 ? Object.assign({}, item, { qty: q - 1 }) : null;
+}
+
+function cleanKind(k) { return k === "best-before" ? "best-before" : "use-by"; }
+function cleanDays(d) { return typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= PRESET_DAYS_MAX ? d : null; }
+function cleanPreset(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const name = typeof raw.name === "string" ? raw.name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  if (!name) return null;
+  const group = (typeof raw.group === "string" ? raw.group.replace(/\s+/g, " ").trim().slice(0, 8) : "") || DEFAULT_GROUP;
+  const p = { name, kind: cleanKind(raw.kind), group };
+  const days = cleanDays(raw.days);
+  if (days !== null) p.days = days;
+  return p;
+}
+// presets doc body → core list (stored order kept, later duplicates of a name dropped).
+function cleanCore(doc) {
+  const arr = doc && Array.isArray(doc.core) ? doc.core : [];
+  const seen = new Set(), out = [];
+  for (const r of arr) {
+    const p = cleanPreset(r);
+    if (!p || seen.has(normName(p.name))) continue;
+    seen.add(normName(p.name)); out.push(p);
+  }
+  return out;
+}
+// Rows for the add form: one per group, groups in order of first appearance, items in stored order.
+function groupCore(core) {
+  const groups = [];
+  core.forEach((p, i) => {
+    let g = groups.find(x => x.group === p.group);
+    if (!g) { g = { group: p.group, items: [] }; groups.push(g); }
+    g.items.push(Object.assign({ index: i }, p));
+  });
+  return groups;
+}
+// Date a preset fills in: today + days when the preset has days, otherwise "" (pick from the package).
+function presetDate(preset, todayISO) {
+  const d = cleanDays(preset && preset.days);
+  return d === null ? "" : addDays(todayISO, d);
+}
+function moveIn(arr, i, delta) {
+  const j = i + delta;
+  if (i < 0 || i >= arr.length || j < 0 || j >= arr.length) return arr.slice();
+  const out = arr.slice(); const t = out[i]; out[i] = out[j]; out[j] = t;
+  return out;
+}
+
+function cleanHistory(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const name = typeof raw.name === "string" ? raw.name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  if (!name) return null;
+  const c = Number(raw.count);
+  return { name, kind: cleanKind(raw.kind), count: Number.isInteger(c) && c >= 1 ? c : 1, lastUsed: isISODate(raw.lastUsed) ? raw.lastUsed : "" };
+}
+// Upsert body for one successful add.
+function historyNext(prev, name, kind, todayISO) {
+  const p = cleanHistory(prev);
+  return { name: String(name).replace(/\s+/g, " ").trim().slice(0, 60), kind: cleanKind(kind), count: (p ? p.count : 0) + 1, lastUsed: todayISO };
+}
+// 常买: history names not in Core, deduped on normName, count desc → lastUsed desc → name.
+function satellites(historyList, core, limit) {
+  const lim = limit == null ? SAT_LIMIT : limit;
+  const inCore = new Set((core || []).map(p => normName(p.name)));
+  const rows = [];
+  for (const raw of historyList || []) {
+    const h = cleanHistory(raw);
+    if (h && !inCore.has(normName(h.name))) rows.push(h);
+  }
+  rows.sort((a, b) => b.count - a.count || (a.lastUsed < b.lastUsed ? 1 : a.lastUsed > b.lastUsed ? -1 : 0) || a.name.localeCompare(b.name, "zh"));
+  const seen = new Set(), out = [];
+  for (const r of rows) {
+    const k = normName(r.name);
+    if (seen.has(k)) continue;
+    seen.add(k); out.push(r);
+    if (out.length >= lim) break;
+  }
+  return out;
+}
+// Autocomplete: Core names first, then history names, deduped on normName.
+function suggestNames(core, historyList) {
+  const seen = new Set(), out = [];
+  const add = n => { const k = normName(n); if (k && !seen.has(k)) { seen.add(k); out.push(String(n).trim()); } };
+  for (const p of core || []) add(p.name);
+  for (const h of historyList || []) if (h && typeof h.name === "string") add(h.name);
+  return out;
+}
+
+// ---------- v3: date wording (labels say which printed date it is) ----------
+const WEEK_CN = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+const QUICK_DAYS = [0, 1, 2, 3, 4, 5, 6, 7];
+// Day 0 of dayNumber is 1970-01-01, a Thursday (index 4).
+function weekdayCN(iso) { return WEEK_CN[(((dayNumber(iso) + 4) % 7) + 7) % 7]; }
+function mdCN(iso) { const [, m, d] = iso.split("-").map(Number); return m + "月" + d + "日"; }
+function prettyDateCN(iso) { return mdCN(iso) + " " + weekdayCN(iso); }
+function kindLabel(kind) { return kind === "best-before" ? "Best before" : "Use by"; }
+function dateFieldLabel(kind) { return "包装上的 " + kindLabel(kind) + " 日期"; }
+// Quick-pick chip for today + n: absolute day as printed on the package, relative count secondary.
+// The month is added only when it differs from today's month (month / year end).
+function chipLabel(todayISO, n) {
+  const iso = addDays(todayISO, n);
+  const [, m, d] = iso.split("-").map(Number);
+  const other = iso.slice(0, 7) !== todayISO.slice(0, 7);
+  const day = (other ? m + "月" : "") + d + "日";
+  const aria = prettyDateCN(iso) + (n === 0 ? "，今天" : n === 1 ? "，明天" : "，" + n + " 天后");
+  if (n === 0) return { iso, main: "今天", sub: day, aria };
+  if (n === 1) return { iso, main: "明天", sub: day, aria };
+  return { iso, main: d + "日 " + weekdayCN(iso), sub: (other ? m + "月 · " : "") + "+" + n, aria };
+}
+// Date source rules when a preset is tapped. src: "user" (picked) | "auto" (from a days-preset) | "".
+// A user-picked date is never replaced or cleared; an auto date is replaced (days-preset) or cleared (packaged).
+// note: "est" = estimated date filled, "pick" = still needs the package date, "" = nothing to say.
+function applyPresetDate(curDate, src, presetISO) {
+  const s = curDate ? (src === "auto" ? "auto" : "user") : "";
+  if (s === "user") return { date: curDate, src: "user", note: "" };
+  if (presetISO) return { date: presetISO, src: "auto", note: "est" };
+  return { date: "", src: "", note: "pick" };
+}
+// One phrase for an active row: kind first, then the date. Opened rows say when to finish it.
+// Thawed rows (v5) say when it came out of the freezer; that wording wins over the opened wording,
+// since the thaw sets the current date (and an opened-after-thaw date is still shown, just not labelled 开封).
+function itemDateText(it) {
+  if (isISODate(it.thawedOn)) return thawedDateText(it);
+  if (isISODate(it.openedOn)) return "已开封 · " + mdCN(it.date) + "前吃完";
+  return kindLabel(it.kind) + " " + prettyDateCN(it.date);
+}
+function frozenDateText(it) {
+  const head = isISODate(it.frozenOn) ? "冻于 " + mdCN(it.frozenOn) : "已冷冻";
+  return head + " · " + (isISODate(it.openedOn) ? "开封过，原定 " + mdCN(it.date) + "前吃完" : "原 " + kindLabel(it.kind) + " " + mdCN(it.date));
+}
+function addedToastText(name, qty, kind, date) {
+  const q = normQty(qty);
+  return "已添加 " + name + (q > 1 ? " ×" + q : "") + " · " + kindLabel(kind) + " " + prettyDateCN(date);
+}
+
+// ---------- v4: bottom tabs (清单 / 录入) ----------
+const RECENT_LIMIT = 8;
+// Badge on the 清单 tab: use-by items to eat today (必须行权) plus expired use-by items. Frozen and
+// best-before items never count. label is the tab's accessible name.
+function badgeInfo(items, todayISO) {
+  const c = summarize(items, todayISO);
+  const parts = [];
+  if (c.must) parts.push("今天必须吃 " + c.must + " 样");
+  if (c.expired) parts.push("已过期 " + c.expired + " 样");
+  const n = c.must + c.expired;
+  return { n, text: n > 99 ? "99+" : String(n), label: "清单" + (parts.length ? "，" + parts.join("，") : "") };
+}
+// 刚录入: ids added this visit (log is oldest first) → newest first, each id once, only ids still in live
+// (anything with .has, e.g. the items Map), at most limit.
+function recentAdded(log, live, limit) {
+  const lim = limit == null ? RECENT_LIMIT : limit;
+  const seen = new Set(), out = [];
+  for (let i = (log || []).length - 1; i >= 0 && out.length < lim; i--) {
+    const id = log[i];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (live && live.has(id)) out.push(id);
+  }
+  return out;
+}
+// A link may name a tab (#add / #list); anything else opens the default 清单.
+function tabFromHash(hash) { return hash === "#add" ? "add" : hash === "#list" ? "list" : null; }
+
+// ---------- v5: 拿出来解冻 (thaw) ----------
+const THAW_DAYS = 2;   // fridge thaw about one night + eat within 24 h of thawing
+// Counted from the day it leaves the freezer. Never capped by the package date: freezing paused the clock
+// (unlike openedExpiry, which keeps the printed date as a ceiling).
+function thawDate(todayISO) { return addDays(todayISO, THAW_DAYS); }
+// Portions to take out: an integer in 1..qty (bad / out-of-range input clamps into that range).
+function clampThawN(n, qty) {
+  const q = normQty(qty);
+  const x = Math.floor(Number(n));
+  return Number.isFinite(x) ? Math.max(1, Math.min(q, x)) : 1;
+}
+// Taking n portions of a frozen item out. Result:
+//   inPlace true  → n is every portion: `thawed` replaces the item under its own id, `keep` is null.
+//   inPlace false → `keep` is the frozen item with qty − n (otherwise unchanged); `thawed` is a NEW item
+//                   (caller gives it a new id) with createdAt = nowISO.
+// The thawed body is always active, use-by, date = today + THAW_DAYS, thawedOn = today, qty = n.
+function thawPlan(item, n, todayISO, nowISO) {
+  const q = normQty(item && item.qty);
+  const k = clampThawN(n, q);
+  const thawed = Object.assign({}, item, { status: "active", kind: "use-by", date: thawDate(todayISO), thawedOn: todayISO, qty: k });
+  if (k >= q) return { inPlace: true, n: k, keep: null, thawed };
+  thawed.createdAt = String(nowISO || "");
+  return { inPlace: false, n: k, keep: Object.assign({}, item, { qty: q - k }), thawed };
+}
+// No refreeze: anything already thawed (or still frozen) gets no 冻起来 action.
+function canFreeze(it) { return !!it && it.status !== "frozen" && !isISODate(it.thawedOn); }
+// "解冻于 11月25日 · 27日前吃完"; the month is repeated only when the eat-by day is in another month/year.
+function thawedDateText(it) {
+  const same = isISODate(it.thawedOn) && it.thawedOn.slice(0, 7) === it.date.slice(0, 7);
+  const end = same ? Number(it.date.slice(8)) + "日" : mdCN(it.date);
+  return "解冻于 " + mdCN(it.thawedOn) + " · " + end + "前吃完";
+}
+
+// ---------- v6: 肉还够几顿 (1 portion = 1 meal) ----------
+const MEAT_GROUPS = ["肉", "熟食"];
+// v10: two tiers on FRESH meat only (active = not frozen, not expired; thawed and past-best count as fresh).
+// Frozen meals are an emergency reserve: shown apart, never lift the tier.
+// Tier 1 (fresh ≤ MEAT_RESTOCK_AT): calm 该补货了 on the usual line.
+// Tier 2 (fresh ≤ MEAT_CARE_AT): the fresh 2-meal buffer ran out without a restock — a gentle, caring nudge instead.
+const MEAT_RESTOCK_AT = 2;
+const MEAT_CARE_AT = 1;
+const MEAT_CARE_NOTE = "这两天是不是有点累？出门走 10 分钟，顺路买点肉吧。";
+function meatTier(fresh) { return fresh <= MEAT_CARE_AT ? 2 : fresh <= MEAT_RESTOCK_AT ? 1 : 0; }
+// Group text as stored on an item (same trimming / 8-char cap as a preset's group); "" when none.
+function cleanGroup(g) { return typeof g === "string" ? g.replace(/\s+/g, " ").trim().slice(0, 8) : ""; }
+// Group to record on a new item: the tapped Core preset's group, only while the name is still that preset's name.
+function isMeatGroup(g) { const k = normName(cleanGroup(g)); return !!k && MEAT_GROUPS.some(m => normName(m) === k); }
+function addedGroup(preset, name) {
+  return preset && normName(preset.name) === normName(name) ? cleanGroup(preset.group) : "";
+}
+// The item's meat group, or null. A stored group decides on its own (even a non-meat one); items without one
+// (older items, typed names) fall back to the Core preset with the same normName, as Core is now.
+function meatGroupOf(item, core) {
+  if (!item) return null;
+  let g = cleanGroup(item.group);
+  if (!g) {
+    const k = normName(item.name);
+    const p = k ? (core || []).find(x => x && normName(x.name) === k) : null;
+    g = p ? cleanGroup(p.group) : "";
+  }
+  return isMeatGroup(g) ? g : null;
+}
+// Meals of meat left: portions of meat items. Active ones count unless expired (past-best still counts);
+// frozen ones are counted apart. tier (0 / 1 / 2) is judged on fresh meat (active) only — v10; total
+// (active + frozen) is still returned for other callers. low = any tier (1 or 2).
+function meatCount(items, core, todayISO) {
+  let active = 0, frozen = 0;
+  for (const it of items || []) {
+    if (!meatGroupOf(it, core)) continue;
+    const q = normQty(it.qty);
+    if (it.status === "frozen") { frozen += q; continue; }
+    if (!isISODate(it.date)) continue;
+    const kind = it.kind === "best-before" ? "best-before" : "use-by";
+    if (classify(kind, daysLeft(it.date, todayISO)) === "expired") continue;
+    active += q;
+  }
+  const total = active + frozen;
+  const tier = meatTier(active);
+  return { active, frozen, total, tier, low: tier > 0 };
+}
+// The 清单 line: [text, number, text, …] pieces (odd indexes are the figures) + tier / low flags. Tier 2 also
+// carries note (shown on its own line); "" otherwise. Tier comes from fresh (active), so it can't disagree with it.
+function meatLine(m) {
+  const tier = meatTier(m.active);
+  if (tier === 2) {
+    const parts = m.active === 0 ? ["新鲜的肉吃完了"] : ["新鲜的肉只剩 ", String(m.active), " 顿了"];
+    if (m.frozen) { parts[parts.length - 1] += "（冷冻里还有 "; parts.push(String(m.frozen), " 顿）"); }   // figures stay at odd indexes
+    return { low: true, tier, parts, note: MEAT_CARE_NOTE };
+  }
+  const parts = m.frozen ? ["肉还够 ", String(m.active), " 顿（另有冷冻 ", String(m.frozen), " 顿）"] : ["肉还够 ", String(m.active), " 顿"];
+  if (tier === 1) parts[parts.length - 1] += "，该补货了";
+  return { low: tier > 0, tier, parts, note: "" };
+}
+// ---------- v8: 只看肉 (a view filter only; never stored, never touches counts) ----------
+// What the list + 冷冻 show. Off → every item. On → only items meatGroupOf calls meat (same rule as 肉还够几顿).
+// hiddenMust: items the filter hides that the full list would put in 必须行权 or 已过期 — one per item, like
+// the summary and the tab badge (frozen and best-before items are never must/expired). noMeat: on, and no
+// meat anywhere (active or frozen) → the list shows an empty-state line instead of nothing.
+function meatOnlyView(items, core, todayISO, on) {
+  const all = Array.from(items || []);
+  if (!on) return { items: all, hiddenMust: 0, noMeat: false };
+  const shown = [], hidden = [];
+  for (const it of all) (meatGroupOf(it, core) ? shown : hidden).push(it);
+  const c = summarize(hidden, todayISO);
+  return { items: shown, hiddenMust: c.must + c.expired, noMeat: !shown.length };
+}
+function meatOnlyNote(n) { return n > 0 ? "另有 " + n + " 样非肉的今天必须吃" : ""; }
+// ---------- v7: 工作日午餐计数 + 周五小问题 ----------
+// Week = Monday–Sunday of the viewer's local calendar; lunches are logged for Monday–Friday only.
+const OUT_MIN = 1;       // 出门吃（堂食 / 走去店里）每周至少这么多次；外卖不算
+const EAT_OUT_MAX = 4;   // 出门 + 外卖 每周最多这么多次（花钱上限）
+const LUNCH_TYPES = ["out", "delivery", "home"];
+const LUNCH_LABEL = { out: "出门", delivery: "外卖", home: "在家" };
+const WEEK_CN_SHORT = ["一", "二", "三", "四", "五"];
+const MOOD_HINT = { 1: "不太开心", 5: "很开心" };
+// 0 = Monday … 6 = Sunday (day 0 of dayNumber, 1970-01-01, is a Thursday → 3).
+function isoWeekday(iso) { return (((dayNumber(iso) + 3) % 7) + 7) % 7; }
+function weekStart(iso) { return addDays(iso, -isoWeekday(iso)); }
+function weekdaysOf(iso) { const m = weekStart(iso); return [0, 1, 2, 3, 4].map(i => addDays(m, i)); }
+function pick(m, k) { return m instanceof Map ? m.get(k) : m && typeof m === "object" ? m[k] : undefined; }
+function cleanLunch(raw) { return raw && typeof raw === "object" && LUNCH_TYPES.includes(raw.type) ? raw.type : null; }
+function cleanMood(raw) {
+  const s = raw && typeof raw === "object" ? raw.score : undefined;
+  return typeof s === "number" && Number.isInteger(s) && s >= 1 && s <= 5 ? s : null;
+}
+// A lunch can be logged for a weekday of the shown week (today's week) that is not in the future.
+// Weekend: the shown week is the one just finished, so all five days stay open for a late entry.
+function lunchEditable(dateISO, todayISO) {
+  return isISODate(dateISO) && isISODate(todayISO) && isoWeekday(dateISO) <= 4 &&
+    weekStart(dateISO) === weekStart(todayISO) && dayNumber(dateISO) <= dayNumber(todayISO);
+}
+// Tally of the shown week from lunch docs keyed by date ({type}); garbage and future-day docs are ignored.
+// belowMin only from Thursday on (still time before that); delivery counts toward the max, never the min.
+function lunchWeek(entries, todayISO) {
+  const days = weekdaysOf(todayISO).map(date => {
+    const editable = lunchEditable(date, todayISO);
+    return { date, type: editable ? cleanLunch(pick(entries, date)) : null, editable, today: date === todayISO };
+  });
+  const c = { out: 0, delivery: 0, home: 0 };
+  for (const d of days) if (d.type) c[d.type]++;
+  const eatenOut = c.out + c.delivery;
+  return { week: weekStart(todayISO), days, out: c.out, delivery: c.delivery, home: c.home, eatenOut,
+    belowMin: isoWeekday(todayISO) >= 3 && c.out < OUT_MIN, overMax: eatenOut > EAT_OUT_MAX };
+}
+function lunchSumText(w) { return "本周午餐：出门 " + w.out + " · 外卖 " + w.delivery + " · 在家 " + w.home; }
+function lunchBandText() { return "目标：出门 ≥" + OUT_MIN + "，外食合计 ≤" + EAT_OUT_MAX; }
+// Warm, never scolding; [] = calm.
+function lunchNotes(w) {
+  const out = [];
+  if (w.belowMin) out.push("这周还没出门吃过，留一顿给自己？");
+  if (w.overMax) out.push("这周外食已超过 " + EAT_OUT_MAX + " 次");
+  return out;
+}
+// 周五小问题: asked Friday through Sunday about the shown week.
+function moodWindow(todayISO) { return isoWeekday(todayISO) >= 4; }
+function showMoodQuestion(moods, todayISO) { return moodWindow(todayISO) && cleanMood(pick(moods, weekStart(todayISO))) === null; }
+// Monday keys of the last n weeks, oldest first, ending with today's week.
+function lastWeekKeys(todayISO, n) { const m = weekStart(todayISO), out = []; for (let i = n - 1; i >= 0; i--) out.push(addDays(m, -7 * i)); return out; }
+function moodTrend(moods, todayISO, n) { return lastWeekKeys(todayISO, n).map(k => cleanMood(pick(moods, k))); }
+function moodTrendText(scores) { return "近 " + scores.length + " 周：" + scores.map(s => (s === null ? "–" : String(s))).join(" · "); }
+// ---------- v11: pick a group when adding / editing; remember it per food name ----------
+// Memory: normName(name) → group, last chip choice wins. Only a chosen chip is ever recorded; saving with no chip
+// never erases a remembered choice (an empty save is ambiguous, e.g. editing the date of an old ungrouped item).
+// To correct a memory, pick another chip. Exact normName match only — never a substring guess
+// (牛奶 / 鸡蛋 / 鱼油 must not become meat).
+const GROUPMEM_MAX = 300;
+// Stored body {list: [{name, group}]} (oldest first) → null-prototype object, keys normName, values cleanGroup.
+// Bad rows are dropped; a later row for the same name wins and moves to the end; only the newest GROUPMEM_MAX kept.
+function cleanGroupMem(doc) {
+  const arr = doc && Array.isArray(doc.list) ? doc.list : [];
+  const out = Object.create(null);
+  for (const r of arr) {
+    if (!r || typeof r !== "object" || typeof r.name !== "string") continue;
+    const k = normName(r.name).slice(0, 60), g = cleanGroup(r.group);
+    if (!k || !g) continue;
+    delete out[k]; out[k] = g;
+  }
+  const keys = Object.keys(out);
+  for (let i = 0; i < keys.length - GROUPMEM_MAX; i++) delete out[keys[i]];
+  return out;
+}
+function groupMemDoc(mem) { return { list: Object.keys(mem || {}).map(k => ({ name: k, group: mem[k] })) }; }
+// New memory after a save with chip `group` (a fresh object; mem itself is not changed). Empty group / name → same content.
+function rememberGroup(mem, name, group) {
+  const out = cleanGroupMem(groupMemDoc(mem));
+  const k = normName(name).slice(0, 60), g = cleanGroup(group);
+  if (!k || !g) return out;
+  delete out[k]; out[k] = g;
+  return cleanGroupMem(groupMemDoc(out));
+}
+function recalledGroup(mem, name) {
+  const k = normName(name).slice(0, 60);
+  return k && mem && Object.prototype.hasOwnProperty.call(mem, k) ? cleanGroup(mem[k]) : "";
+}
+// The Core preset group for exactly this name (any group, meat or not); "" when none.
+function coreGroupOf(core, name) {
+  const k = normName(name);
+  const p = k ? (core || []).find(x => x && normName(x.name) === k) : null;
+  return p ? cleanGroup(p.group) : "";
+}
+// Add form: chip to preselect for a name — remembered choice first, then the same-name Core preset, else none.
+function addPreselect(mem, core, name) { return recalledGroup(mem, name) || coreGroupOf(core, name); }
+// Edit sheet: the item's stored group, else the Core group its name falls back to (the group meatGroupOf would use).
+function editPreselect(item, core) {
+  if (!item) return "";
+  return cleanGroup(item.group) || coreGroupOf(core, item.name);
+}
+// Add-form chip state when the name changes. src: "user" (chip tapped) | "auto" (preselected) | "".
+// Typing never replaces a user pick; an auto pick follows the name (replaced, or cleared when nothing matches).
+// force (a Core / 常买 chip was tapped = a new food chosen): always take the resolved group.
+function nextAddGroup(cur, src, resolved, force) {
+  const c = cleanGroup(cur), g = cleanGroup(resolved);
+  if (!force && src === "user" && c) return { group: c, src: "user" };
+  return g ? { group: g, src: "auto" } : { group: "", src: "" };
+}
+// Save path (add and edit): the body carries exactly the chosen chip; no chip → no group key at all.
+function withGroup(body, chosen) {
+  const out = Object.assign({}, body);
+  const g = cleanGroup(chosen);
+  if (g) out.group = g; else delete out.group;
+  return out;
+}
+// Chips to show: Core groups + 其他 (groupNames), plus a preselected group that is no longer among them.
+function groupChoices(names, extra) {
+  const out = (names || []).slice();
+  const g = cleanGroup(extra);
+  if (g && !out.includes(g)) out.push(g);
+  return out;
+}
+/* ===== @pure-end ===== */
+</script>
+
+<script>
+(function () {
+  "use strict";
+  const LS_KEY = "expiry-tracker.items.v1";
+  const LS_PRESETS = "expiry-tracker.presets.v1";
+  const LS_HISTORY = "expiry-tracker.history.v1";
+  const LS_LUNCH = "expiry-tracker.lunch.v1";
+  const LS_MOOD = "expiry-tracker.mood.v1";
+  const LS_GROUPMEM = "expiry-tracker.groupmem.v1";   // v11
+  const LOAD_TIMEOUT_MS = 10000;
+  const UNDO_MS = 5000;
+  const TIER_INFO = {
+    expired: { title: "已过期", cls: "g-expired", note: "use-by 日期已经过了，安全起见丢掉" },
+    must: { title: "必须行权", cls: "g-must", note: "use-by 是明天或今天，今天吃掉" },
+    "past-best": { title: "过了最佳期", cls: "g-pastbest", note: "best before 已过，看状态再决定" },
+    priority: { title: "优先行权", cls: "g-prio", note: "还剩 2–3 天，这几天里挑着吃" },
+    fine: { title: "安心", cls: "g-fine", note: "还有 4 天以上" }
+  };
+
+  const $ = id => document.getElementById(id);
+  let items = new Map();       // id -> item body
+  let history = new Map();     // history doc id -> {name, kind, count, lastUsed}
+  let lunch = new Map();       // v7: "YYYY-MM-DD" (weekday) -> {type: out|delivery|home, at}
+  let mood = new Map();        // v7: Monday "YYYY-MM-DD" -> {score: 1..5, at}
+  let lunchLoaded = false;
+  let lunchOpen = null;        // the day whose 出门/外卖/在家 chooser is open
+  let moodEditing = false;     // 改 tapped on an answered Friday question
+  let core = [];               // cleaned Core presets, stored order
+  let presetsLoaded = false;
+  let store = null;            // see makeLocalStore / makeDbStore
+  let loaded = false;
+  let today = localToday();
+  let addQty = 1;
+  let dateMode = "";           // "" | "est" (date estimated from preset days) | "pick" (must pick from package)
+  let dateSrc = "";            // "" (empty) | "user" (picked via input or chip) | "auto" (from a days-preset)
+  let chipsDay = "";           // the day the quick-date chips were built for
+  let manageRefresh = null;    // re-renders the open 管理常用 sheet's list when presets change
+  let meatOnly = false;         // v8: 只看肉 view filter — session only, every load starts on 全部
+  let frozenOpenBefore = false; // v8: the 冷冻 <details> open state to restore when 只看肉 turns off
+  let addGroup = "";           // v11: group chip chosen in the add form ("" = none)
+  let addGroupSrc = "";        // v11: "" | "user" (chip tapped) | "auto" (preselected from memory / Core)
+  let addGroupKey = "";        // v11: chip list the add form was last built with
+  let groupMem = cleanGroupMem(null);   // v11: normName(name) → group, last chip choice per food
+  const addedLog = [];         // ids added during this visit, oldest first (刚录入; session only, never stored)
+
+  // ---------- helpers ----------
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    if (attrs) for (const k in attrs) {
+      if (k === "class") el.className = attrs[k];
+      else if (k === "text") el.textContent = attrs[k];
+      else if (k.startsWith("data-") || k.startsWith("aria-") || k === "type" || k === "id" || k === "for" || k === "role" || k === "list") el.setAttribute(k, attrs[k]);
+      else el[k] = attrs[k];
+    }
+    for (const c of kids) if (c != null && c !== false) el.append(c);
+    return el;
+  }
+  function newId() {
+    const r = (window.crypto && crypto.getRandomValues) ? Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("") : Math.random().toString(16).slice(2, 14);
+    return "i" + Date.now().toString(36) + r;
+  }
+  function prettyDate(iso) { return prettyDateCN(iso); }
+  function cleanItem(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 60) : "";
+    if (!name || !isISODate(raw.date)) return null;
+    const out = {
+      name,
+      date: raw.date,
+      kind: raw.kind === "best-before" ? "best-before" : "use-by",
+      status: raw.status === "frozen" ? "frozen" : "active",
+      openedOn: isISODate(raw.openedOn) ? raw.openedOn : null,
+      frozenOn: isISODate(raw.frozenOn) ? raw.frozenOn : null,
+      thawedOn: isISODate(raw.thawedOn) ? raw.thawedOn : null,
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+      qty: normQty(raw.qty)
+    };
+    const g = cleanGroup(raw.group);   // v6: only items added from a Core preset carry one
+    if (g) out.group = g;
+    return out;
+  }
+  function historyList() { return Array.from(history.values()); }
+
+  // ---------- per-doc write queue: one write at a time per document ----------
+  // Keys: "e:<entry id>", "h:<history id>", "p" (the presets doc).
+  const queues = new Map();
+  function enqueue(key, fn) {
+    const prev = queues.get(key) || Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    queues.set(key, next);
+    next.finally(() => { if (queues.get(key) === next) queues.delete(key); }).catch(() => {});
+    return next;
+  }
+  function withRetry(fn) {
+    return fn().catch(e => {
+      if (e && e.code === "unavailable") return new Promise(r => setTimeout(r, 400 + Math.random() * 800)).then(fn);
+      throw e;
+    });
+  }
+  function writeErr(e) {
+    const code = e && e.code;
+    if (code === "quota_exceeded") toast("云端存储已满，删掉一些旧条目后再试。");
+    else if (code === "invalid_argument") toast("这次修改没能保存：你可能没有写入权限。");
+    else toast("没能保存，请检查网络后再试一次。");
+    console.warn("write failed", e);
+  }
+
+  // ---------- local fallback store ----------
+  function makeLocalStore() {
+    let ok = true;
+    const mem = {};
+    function read(key, empty) {
+      try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : empty; }
+      catch (e) { ok = false; return mem[key] || empty; }
+    }
+    function write(key, obj) {
+      mem[key] = obj;
+      try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { ok = false; }
+    }
+    function loadItems() {
+      const obj = read(LS_KEY, {}), m = new Map();
+      for (const id in obj) { const c = cleanItem(obj[id]); if (c) m.set(id, c); }
+      return m;
+    }
+    function loadHistory() {
+      const obj = read(LS_HISTORY, {}), m = new Map();
+      for (const id in obj) { const c = cleanHistory(obj[id]); if (c) m.set(id, c); }
+      return m;
+    }
+    function loadLunch() {
+      const obj = read(LS_LUNCH, {}), m = new Map();
+      for (const id in obj) if (isISODate(id) && cleanLunch(obj[id])) m.set(id, obj[id]);
+      return m;
+    }
+    function loadMood() {
+      const obj = read(LS_MOOD, {}), m = new Map();
+      for (const id in obj) if (isISODate(id) && cleanMood(obj[id]) !== null) m.set(id, obj[id]);
+      return m;
+    }
+    try {
+      window.addEventListener("storage", e => {
+        if (e.key === LS_KEY) items = loadItems();
+        else if (e.key === LS_HISTORY) history = loadHistory();
+        else if (e.key === LS_LUNCH) lunch = loadLunch();
+        else if (e.key === LS_MOOD) mood = loadMood();
+        else if (e.key === LS_PRESETS) core = cleanCore(read(LS_PRESETS, {}));
+        else if (e.key === LS_GROUPMEM) groupMem = cleanGroupMem(read(LS_GROUPMEM, {}));
+        else return;
+        render();
+      });
+    } catch (e) {}
+    function put(key, id, body) {
+      const o = read(key, {});
+      if (body === null) delete o[id]; else o[id] = body;
+      write(key, o);
+    }
+    return {
+      mode: "local",
+      get ok() { return ok; },
+      start() {
+        items = loadItems(); history = loadHistory(); core = cleanCore(read(LS_PRESETS, {}));
+        lunch = loadLunch(); mood = loadMood(); groupMem = cleanGroupMem(read(LS_GROUPMEM, {}));
+        loaded = true; presetsLoaded = true; lunchLoaded = true; render();
+      },
+      saveGroupMem(mem) { groupMem = mem; return enqueue("g", async () => { write(LS_GROUPMEM, groupMemDoc(mem)); return true; }); },
+      setLunch(date, body) {
+        if (body === null) lunch.delete(date); else lunch.set(date, body);
+        render(); return enqueue("l:" + date, async () => { put(LS_LUNCH, date, body); return true; });
+      },
+      setMood(week, body) { mood.set(week, body); render(); return enqueue("m:" + week, async () => { put(LS_MOOD, week, body); return true; }); },
+      set(id, body) { items.set(id, body); render(); return enqueue("e:" + id, async () => { put(LS_KEY, id, body); return true; }); },
+      del(id) { items.delete(id); render(); return enqueue("e:" + id, async () => { put(LS_KEY, id, null); return true; }); },
+      setHistory(id, body) { history.set(id, body); render(); return enqueue("h:" + id, async () => { put(LS_HISTORY, id, body); return true; }); },
+      savePresets(list) {
+        core = list; render();
+        return enqueue("p", async () => { write(LS_PRESETS, Object.assign({}, read(LS_PRESETS, {}), { core: list })); return true; });
+      }
+    };
+  }
+
+  // ---------- cloud store (db capability) ----------
+  // data/users/<uid>/items is a document path (4 segments); everything lives under it:
+  //   entries  data/users/<uid>/items/entries/<id>     (collection, one doc per item)
+  //   history  data/users/<uid>/items/history/<nameId> (collection, one doc per name)
+  //   presets  data/users/<uid>/items/meta/presets     (one doc, field core)
+  function makeDbStore(db, uid) {
+    const base = db.doc("data/users/" + uid + "/items");
+    const col = base.collection("entries");
+    const hcol = base.collection("history");
+    const pdoc = base.collection("meta").doc("presets");
+    const lcol = base.collection("lunch");   // v7: one doc per weekday date, {type, at}
+    const mcol = base.collection("mood");    // v7: one doc per week (Monday date), {score, at}
+    const gdoc = base.collection("meta").doc("groupmem");   // v11: {list: [{name, group}]}
+    let serverMem = cleanGroupMem(null), pendingMem = null;
+    const server = { e: new Map(), h: new Map(), l: new Map(), m: new Map() };
+    let serverPresets = {};      // raw presets doc body (other fields kept on write)
+    const pending = new Map();   // "e:id" | "h:id" -> body | null(deleted), while a write is queued
+    let pendingCore = null;      // latest Core list not yet confirmed
+    let timer = null;
+
+    // What the page shows = confirmed state with this page's own queued writes laid over it,
+    // so an older snapshot arriving mid-burst cannot roll back a newer local change.
+    function refresh() {
+      const view = t => {
+        const m = new Map(server[t]);
+        for (const [k, v] of pending) if (k[0] === t) { const id = k.slice(2); if (v === null) m.delete(id); else m.set(id, v); }
+        return m;
+      };
+      items = view("e"); history = view("h"); lunch = view("l"); mood = view("m");
+      core = pendingCore || cleanCore(serverPresets);
+      groupMem = pendingMem || serverMem;
+      render();
+    }
+    function write(t, id, body, op) {
+      const key = t + ":" + id;
+      pending.set(key, body); refresh();
+      return enqueue(key, () => withRetry(op)).then(() => {
+        if (body === null) server[t].delete(id); else server[t].set(id, body);
+        return true;
+      }, e => { writeErr(e); return false; }).then(ok => {
+        if (!queues.has(key)) { pending.delete(key); refresh(); }
+        return ok;
+      });
+    }
+    function listen(ref, onNext, label) {
+      ref.onSnapshot(onNext, err => { console.warn(label + " snapshot error", err); });
+    }
+    return {
+      mode: "db",
+      start() {
+        setSync("正在读取…");
+        timer = setTimeout(() => {
+          setBanner(loaded ? "云端暂时没响应，下面的清单可能不是最新的。页面会继续尝试连接。" : "云端暂时没响应，清单还没读到。页面会继续尝试连接；可以先添加，连上后会同步。");
+          setSync("连接中…");
+        }, LOAD_TIMEOUT_MS);
+        col.onSnapshot(snap => {
+          const m = new Map();
+          for (const d of snap.docs) { const c = cleanItem(d.data()); if (c) m.set(d.id, c); }
+          server.e = m; loaded = true;
+          if (!snap.metadata.fromCache) {
+            if (timer) { clearTimeout(timer); timer = null; }
+            setBanner(""); setSync("已同步 · 仅你可见");
+          }
+          refresh();
+        }, err => {
+          if (timer) { clearTimeout(timer); timer = null; }
+          loaded = true;
+          setBanner(err && err.code === "revoked" ? "现在无法访问云端数据。" : "云端同步中断了，清单可能不是最新的。稍后重新打开页面即可恢复。");
+          setSync("未同步");
+          console.warn("snapshot error", err);
+          refresh();
+        });
+        listen(pdoc, snap => {
+          serverPresets = snap.exists && snap.data() ? snap.data() : {};
+          presetsLoaded = true;
+          refresh();
+        }, "presets");
+        listen(hcol, snap => {
+          const m = new Map();
+          for (const d of snap.docs) { const c = cleanHistory(d.data()); if (c) m.set(d.id, c); }
+          server.h = m;
+          refresh();
+        }, "history");
+        listen(lcol, snap => {
+          const m = new Map();
+          for (const d of snap.docs) { const b = d.data(); if (isISODate(d.id) && cleanLunch(b)) m.set(d.id, b); }
+          server.l = m; lunchLoaded = true;
+          refresh();
+        }, "lunch");
+        listen(mcol, snap => {
+          const m = new Map();
+          for (const d of snap.docs) { const b = d.data(); if (isISODate(d.id) && cleanMood(b) !== null) m.set(d.id, b); }
+          server.m = m;
+          refresh();
+        }, "mood");
+        listen(gdoc, snap => {
+          serverMem = cleanGroupMem(snap.exists && snap.data() ? snap.data() : {});
+          refresh();
+        }, "groupmem");
+      },
+      saveGroupMem(mem) {
+        pendingMem = mem; groupMem = mem;
+        // Whole-doc write of the newest memory (bursts collapse to the latest state), like savePresets.
+        return enqueue("g", () => {
+          const sent = pendingMem || mem;
+          return withRetry(() => gdoc.set(groupMemDoc(sent))).then(() => { serverMem = sent; });
+        }).then(() => true, e => { writeErr(e); return false; }).then(ok => {
+          if (!queues.has("g")) { pendingMem = null; refresh(); }
+          return ok;
+        });
+      },
+      set(id, body) { return write("e", id, body, () => col.doc(id).set(body)); },
+      del(id) { return write("e", id, null, () => col.doc(id).delete()); },
+      setHistory(id, body) { return write("h", id, body, () => hcol.doc(id).set(body)); },
+      setLunch(date, body) { return write("l", date, body, () => (body === null ? lcol.doc(date).delete() : lcol.doc(date).set(body))); },
+      setMood(week, body) { return write("m", week, body, () => mcol.doc(week).set(body)); },
+      savePresets(list) {
+        pendingCore = list; refresh();
+        // Whole-doc write; each queued write sends the newest list (bursts collapse to the latest state).
+        return enqueue("p", () => {
+          const sent = pendingCore || list;
+          const body = Object.assign({}, serverPresets, { core: sent });
+          return withRetry(() => pdoc.set(body)).then(() => { serverPresets = body; });
+        }).then(() => true, e => { writeErr(e); return false; }).then(ok => {
+          if (!queues.has("p")) { pendingCore = null; refresh(); }
+          return ok;
+        });
+      }
+    };
+  }
+
+  function setBanner(text) { const b = $("banner"); b.textContent = text; b.hidden = !text; }
+  function setSync(text) { $("sync-label").textContent = text; }
+
+  // ---------- render ----------
+  function renderSummary(all) {
+    const c = summarize(all, today);
+    const s = $("summary");
+    s.replaceChildren();
+    const part = (cls, label, n) => h("span", { class: cls + (n ? "" : " zero") }, label, h("b", { text: String(n) }));
+    if (c.expired) s.append(part("s-exp", "已过期", c.expired));
+    s.append(part("s-must", "今天必须吃", c.must));
+    if (c["past-best"]) s.append(part("s-pb", "看状态", c["past-best"]));
+    s.append(part("s-prio", "优先", c.priority), part("s-fine", "安心", c.fine));
+  }
+
+  // 肉还够几顿: shown once both the list and Core are read (the fallback needs Core). Hidden for someone
+  // whose Core has no meat group and who has no meat at all, so they never get a permanent 该补货 nag.
+  function renderMeat(all) {
+    const el = $("meat");
+    const m = meatCount(all, core, today);
+    const usesMeat = m.total > 0 || all.some(it => meatGroupOf(it, core)) || core.some(p => isMeatGroup(p.group));
+    el.hidden = !(loaded && presetsLoaded && usesMeat);
+    if (el.hidden) { if (meatOnly) setMeatOnly(false); return; }   // no toggle on screen → never stay filtered
+    const line = meatLine(m);
+    el.className = "meat" + (line.tier === 2 ? " care" : line.tier === 1 ? " low" : "") + (meatOnly ? " on" : "");
+    el.setAttribute("aria-pressed", String(meatOnly));
+    el.replaceChildren(...line.parts.map((t, i) => (i % 2 ? h("b", { text: t }) : t)));
+    if (line.note) el.append(h("span", { class: "care-note", text: line.note }));
+    if (meatOnly) el.append(h("span", { class: "mode", text: "只看肉 · 点此看全部" }));
+  }
+  // v8: 只看肉 on/off. The 冷冻 list opens while on (only meat is in it) and goes back as it was when off.
+  function setMeatOnly(on) {
+    if (on === meatOnly) return;
+    const fd = $("frozen");
+    if (on) { frozenOpenBefore = fd.open; fd.open = true; } else fd.open = frozenOpenBefore;
+    meatOnly = on;
+  }
+
+  // ---------- v7: 工作日午餐 + 周五小问题 ----------
+  function renderLunch() {
+    const sec = $("lunch");
+    sec.hidden = !lunchLoaded;
+    if (sec.hidden) return;
+    if (lunchOpen && !lunchEditable(lunchOpen, today)) lunchOpen = null;
+    const w = lunchWeek(lunch, today);
+    $("l-days").replaceChildren(...w.days.map((d, i) => {
+      const label = d.today ? "今天" : "周" + WEEK_CN_SHORT[i];
+      const state = d.type ? LUNCH_LABEL[d.type] : d.today ? "＋" : "";
+      const b = h("button", { type: "button", class: "l-day" + (d.today ? " today" : "") + (d.type ? " t-" + d.type : " none"), "data-lday": d.date,
+        "aria-label": prettyDateCN(d.date) + (d.today ? "（今天）" : "") + " 午餐：" + (d.type ? LUNCH_LABEL[d.type] : d.editable ? "还没记" : "还没到") },
+        h("span", { class: "d", text: label }), state ? h("span", { class: "s", text: state }) : null);
+      b.disabled = !d.editable;
+      if (d.editable) b.setAttribute("aria-expanded", String(lunchOpen === d.date));
+      return b;
+    }));
+    const pk = $("l-pick");
+    pk.hidden = !lunchOpen;
+    if (lunchOpen) {
+      const cur = cleanLunch(lunch.get(lunchOpen));
+      pk.setAttribute("aria-label", prettyDateCN(lunchOpen) + " 午餐");
+      pk.replaceChildren(...LUNCH_TYPES.map(t => h("button", { type: "button", "data-lset": t, "aria-pressed": String(cur === t), text: LUNCH_LABEL[t] })),
+        h("button", { type: "button", class: "clr", "data-lset": "", text: "清除" }));
+    }
+    const sum = lunchSumText(w).split(/(\d+)/);
+    $("l-sum").replaceChildren(...sum.map((t, i) => (i % 2 ? h("b", { text: t }) : t)), " ", h("span", { class: "band", text: lunchBandText() }));
+    const notes = lunchNotes(w), note = $("l-note");
+    note.hidden = !notes.length;
+    note.textContent = notes.join("；");
+    renderMood();
+  }
+  function renderMood() {
+    const box = $("mood");
+    box.hidden = !moodWindow(today);
+    if (box.hidden) { moodEditing = false; return; }
+    const score = cleanMood(mood.get(weekStart(today)));
+    const trend = moodTrendText(moodTrend(mood, today, 4));
+    if (score === null || moodEditing) {
+      box.replaceChildren(h("p", { class: "m-q", id: "m-q", text: "这周午餐过得开心吗？" }),
+        h("div", { class: "m-btns", role: "group", "aria-labelledby": "m-q" }, ...[1, 2, 3, 4, 5].map(n =>
+          h("button", { type: "button", "data-mood": String(n), "aria-pressed": String(score === n), "aria-label": n + " 分" + (MOOD_HINT[n] ? "，" + MOOD_HINT[n] : "") },
+            String(n), MOOD_HINT[n] ? h("small", { text: MOOD_HINT[n] }) : null))),
+        h("p", { class: "m-line" }, h("span", { class: "trend", text: trend })));
+    } else {
+      box.replaceChildren(h("p", { class: "m-line" }, "这周午餐 ", h("b", { text: String(score) }), " 分 ",
+        h("button", { type: "button", class: "link-btn", "data-mood-edit": "1", "aria-label": "改这周午餐的分数", text: "改" }), " · ", h("span", { class: "trend", text: trend })));
+    }
+  }
+  $("lunch").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b || !store) return;
+    if (b.hasAttribute("data-lday")) {
+      const d = b.getAttribute("data-lday");
+      lunchOpen = lunchOpen === d ? null : d;
+      renderLunch();
+      $("lunch").querySelector('[data-lday="' + d + '"]').focus();
+    } else if (b.hasAttribute("data-lset")) {
+      const d = lunchOpen, t = b.getAttribute("data-lset");
+      if (!d || !lunchEditable(d, today)) return;
+      lunchOpen = null;
+      store.setLunch(d, t ? { type: t, at: new Date().toISOString() } : null);
+      const back = $("lunch").querySelector('[data-lday="' + d + '"]');
+      if (back) back.focus();
+    } else if (b.hasAttribute("data-mood")) {
+      moodEditing = false;
+      store.setMood(weekStart(today), { score: +b.getAttribute("data-mood"), at: new Date().toISOString() });
+    } else if (b.hasAttribute("data-mood-edit")) {
+      moodEditing = true;
+      renderMood();
+      const first = $("mood").querySelector("[data-mood]");
+      if (first) first.focus();
+    }
+  });
+  $("lunch").addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !lunchOpen) return;
+    const d = lunchOpen; lunchOpen = null; renderLunch();
+    $("lunch").querySelector('[data-lday="' + d + '"]').focus();
+  });
+
+  function tagFor(r) {
+    let n, u;
+    if (r.dl < 0) { n = String(r.dl).replace("-", "−"); u = "已过 " + (-r.dl) + " 天"; }
+    else if (r.dl === 0) { n = "0"; u = "今天到期"; }
+    else if (r.dl === 1) { n = "1"; u = "明天到期"; }
+    else { n = String(r.dl); u = "天"; }
+    return h("div", { class: "tag", "aria-label": u === "天" ? "还剩 " + n + " 天" : u }, h("span", { class: "n", text: n }), h("span", { class: "u", text: u }));
+  }
+  function nameEl(r) {
+    const q = normQty(r.qty);
+    return h("div", { class: "name" }, r.name, q > 1 ? h("span", { class: "qty", "aria-label": q + " 份", text: "×" + q }) : null);
+  }
+  function eatBtn(id, r) {
+    return h("button", { type: "button", class: "act eat", "data-act": "eat", "data-id": id, text: normQty(r.qty) > 1 ? "吃掉一份" : "吃掉了" });
+  }
+
+  // One phrase, kind first ("Use by 11月24日 周二"); opened / thawed rows say when to finish it.
+  function whenEl(r) {
+    return r.openedOn || r.thawedOn
+      ? h("span", { class: "when", text: itemDateText(r) })
+      : h("span", { class: "when" }, h("span", { class: "kind", text: kindLabel(r.kind) }), " " + prettyDateCN(r.date));
+  }
+  function itemRow(id, r) {
+    const meta = h("div", { class: "meta" }, whenEl(r));
+    let warn = null;
+    if (r.tier === "expired") warn = h("div", { class: "warn", text: "已过 use-by，不建议吃" });
+    if (r.tier === "past-best") warn = h("div", { class: "warn", text: "过了最佳食用期，看状态再决定" });
+    const acts = h("div", { class: "acts" },
+      eatBtn(id, r),
+      h("button", { type: "button", class: "act", "data-act": "open", "data-id": id, text: "开封了" }),
+      canFreeze(r)
+        ? h("button", { type: "button", class: "act", "data-act": "freeze", "data-id": id, text: "冻起来" })
+        : h("span", { class: "act-note", text: "已解冻 · 别再冻" }),
+      h("button", { type: "button", class: "act more", "data-act": "edit", "data-id": id, "aria-label": "修改或删除 " + r.name, text: "修改" }));
+    return h("li", { class: "item t-" + r.tier, "data-id": id },
+      tagFor(r),
+      h("div", { class: "body" }, nameEl(r), meta, warn),
+      acts);
+  }
+
+  // Core rows + 常买 row + autocomplete list
+  let currentSats = [];
+  function renderPresets() {
+    const box = $("presets");
+    box.replaceChildren();
+    if (presetsLoaded) {
+      for (const g of groupCore(core)) {
+        const chips = h("div", { class: "pchips" });
+        for (const p of g.items) {
+          chips.append(h("button", { type: "button", class: "pchip", "data-core": String(p.index),
+            "aria-label": p.name + (p.days != null ? "，约 " + p.days + " 天" : "") },
+            p.name, p.days != null ? h("span", { class: "d", text: "~" + p.days + "天" }) : null));
+        }
+        box.append(h("div", { class: "prow" }, h("span", { class: "plabel", text: g.group }), chips));
+      }
+    }
+    currentSats = satellites(historyList(), core, SAT_LIMIT);
+    if (currentSats.length) {
+      const chips = h("div", { class: "pchips" });
+      currentSats.forEach((s, i) => {
+        chips.append(h("span", { class: "sat" },
+          h("button", { type: "button", class: "pchip", "data-sat": String(i), text: s.name }),
+          h("button", { type: "button", class: "pin", "data-pin": String(i), "aria-label": "把「" + s.name + "」放进常用", title: "放进常用", text: "📌" })));
+      });
+      box.append(h("div", { class: "prow" }, h("span", { class: "plabel", text: "常买" }), chips));
+    }
+    if (presetsLoaded && !core.length) {
+      box.append(h("p", { class: "phint", text: "常用食物还是空的。点「管理常用」加几样，以后点一下就能填好名称和类型。" }));
+    }
+    box.hidden = !box.childElementCount;
+
+    const dl = $("name-suggest");
+    dl.replaceChildren(...suggestNames(core, historyList()).slice(0, 200).map(n => h("option", { value: n })));
+  }
+
+  function render() {
+    const next = localToday();
+    if (next !== today) { today = next; }
+    $("today-label").textContent = "今天 " + prettyDate(today);
+    if (chipsDay !== today) renderQuickChips();
+    const all = Array.from(items.values());
+    const withIds = Array.from(items, ([id, it]) => Object.assign({ _id: id }, it));
+    renderSummary(all);
+    renderMeat(all);
+    renderLunch();
+    renderPresets();
+    renderAddGroups();
+
+    // v8: 只看肉 filters only the list and 冷冻 below; summary, meat line and badge always count everything.
+    const view = meatOnlyView(withIds, core, today, meatOnly);
+    const note = $("meat-note");
+    note.textContent = meatOnlyNote(view.hiddenMust);
+    note.hidden = !note.textContent;
+    const list = $("list");
+    list.replaceChildren();
+    const groups = groupActive(view.items, today);
+    if (!loaded) {
+      list.append(h("div", { class: "empty" }, h("strong", { text: "正在读取你的清单…" }), "稍等几秒"));
+    } else if (meatOnly && !groups.length) {
+      list.append(h("div", { class: "empty" },
+        h("strong", { text: view.noMeat ? "冰箱里没有肉" : "没有化冻的肉" }),
+        view.noMeat ? "点上面的「肉」那一行回到全部。" : "肉都在下面的冷冻里。"));
+    } else if (!groups.length) {
+      list.append(h("div", { class: "empty" },
+        h("strong", { text: all.length ? "冰箱里的都冻起来了" : "清单是空的" }),
+        all.length ? "需要吃的时候，从冷冻区拿出来就行。" : "买完菜在「录入」里写上名称和包装上的日期，这里会按先吃哪个排好。",
+        all.length ? null : h("div", null, h("button", { type: "button", class: "btn-primary", id: "go-add", text: "去录入", onclick: e => showTab("add", { focus: e.detail > 0 }) }))));
+    } else {
+      for (const g of groups) {
+        const info = TIER_INFO[g.tier];
+        const ul = h("ul", { class: "items" });
+        for (const r of g.items) ul.append(itemRow(r._id, r));
+        list.append(h("section", { class: "group " + info.cls },
+          h("div", { class: "group-h" }, h("h2", { text: info.title }), h("span", { class: "count", text: String(g.items.length) }), h("p", { text: info.note })),
+          ul));
+      }
+    }
+
+    // frozen
+    const frozen = view.items.filter(it => it.status === "frozen")
+      .sort((a, b) => String(a.frozenOn || "").localeCompare(String(b.frozenOn || "")) || a.name.localeCompare(b.name, "zh"));
+    const fd = $("frozen");
+    fd.hidden = !frozen.length;
+    $("frozen-sum").textContent = "冷冻 · " + frozen.length;
+    const fl = $("frozen-list");
+    fl.replaceChildren();
+    for (const it of frozen) {
+      fl.append(h("li", { class: "frow" },
+        h("div", { class: "body" }, nameEl(it),
+          // Two flex items, so the line breaks between "冻于 …" and "原 Use by …", never inside them.
+          h("div", { class: "meta" }, ...frozenDateText(it).split(" · ").map((p, i, a) => h("span", { text: p + (i < a.length - 1 ? " ·" : "") })))),
+        h("div", { class: "acts" },
+          eatBtn(it._id, it),
+          h("button", { type: "button", class: "act", "data-act": "thaw", "data-id": it._id, text: "拿出来解冻" }),
+          h("button", { type: "button", class: "act more", "data-act": "edit", "data-id": it._id, "aria-label": "修改或删除 " + it.name, text: "修改" }))));
+    }
+    renderBadge(all);
+    renderRecent();
+    if (manageRefresh) manageRefresh();
+  }
+
+  $("meat").addEventListener("click", () => { setMeatOnly(!meatOnly); render(); });
+
+  function renderBadge(all) {
+    const b = badgeInfo(all, today);
+    const el = $("tab-badge");
+    el.textContent = b.text;
+    el.hidden = !b.n;
+    $("tab-list").setAttribute("aria-label", b.label);
+  }
+  // 刚录入: this visit's adds (session only, never stored), newest first, only those still in the list.
+  function renderRecent() {
+    const ids = recentAdded(addedLog, items, RECENT_LIMIT);
+    const ul = $("recent-list");
+    ul.replaceChildren();
+    $("recent-count").textContent = ids.length ? String(ids.length) : "";
+    $("recent-empty").hidden = ids.length > 0;
+    for (const id of ids) {
+      const it = items.get(id);
+      const frozen = it.status === "frozen";
+      ul.append(h("li", { class: "rrow" + (frozen ? " is-frozen" : "") },
+        h("div", { class: "body" }, nameEl(it),
+          h("div", { class: "meta" }, frozen ? h("span", { text: frozenDateText(it) }) : whenEl(it))),
+        h("button", { type: "button", class: "mbtn", "data-del": id, "aria-label": "删除刚录入的 " + it.name, text: "删除" })));
+    }
+  }
+
+  // ---------- toast with undo ----------
+  let toastTimer = null, undoFn = null;
+  function toast(text, onUndo) {
+    $("toast-text").textContent = text;
+    undoFn = onUndo || null;
+    $("toast-undo").hidden = !onUndo;
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, UNDO_MS);
+  }
+  function hideToast() { $("toast").hidden = true; undoFn = null; }
+  $("toast-undo").addEventListener("click", () => { const f = undoFn; hideToast(); if (f) f(); });
+
+  // ---------- actions ----------
+  function eat(id) {
+    const it = items.get(id);
+    if (!it) return;
+    const snapshot = Object.assign({}, it);
+    const next = eatPortion(it);
+    if (next) {
+      store.set(id, next);
+      toast("「" + it.name + "」吃掉一份，还剩 " + next.qty + " 份", () => store.set(id, snapshot));
+    } else {
+      store.del(id);
+      toast("已吃掉「" + it.name + "」", () => store.set(id, snapshot));
+    }
+  }
+  // Delete with undo (edit sheet and 刚录入 share it).
+  function removeWithUndo(id) {
+    const it = items.get(id);
+    if (!it) return;
+    const snap = Object.assign({}, it);
+    store.del(id);
+    toast("已删除「" + it.name + "」", () => store.set(id, snap));
+  }
+  function freeze(id) {
+    const it = items.get(id);
+    if (!canFreeze(it)) return;
+    const prev = Object.assign({}, it);
+    store.set(id, Object.assign({}, it, { status: "frozen", frozenOn: today }));
+    toast("「" + it.name + "」已放进冷冻", () => store.set(id, prev));
+  }
+  // Take n portions out of the freezer. All portions: the item turns active in place. Fewer: the frozen item
+  // keeps qty − n and the thawed portions become a new item. Both writes (and the undo) happen in one tick,
+  // so the list never shows a half-done split.
+  function thaw(id, n) {
+    const it = items.get(id);
+    if (!it || it.status !== "frozen") return;
+    const prev = Object.assign({}, it);
+    const p = thawPlan(it, n, today, new Date().toISOString());
+    const when = mdCN(p.thawed.date) + "前吃完";
+    if (p.inPlace) {
+      store.set(id, p.thawed);
+      toast("「" + it.name + "」拿出来解冻了 · " + when, () => store.set(id, prev));
+    } else {
+      const nid = newId();
+      store.set(id, p.keep);
+      store.set(nid, p.thawed);
+      toast("「" + it.name + "」解冻 " + p.n + " 份，冷冻里还剩 " + p.keep.qty + " 份 · " + when, () => { store.del(nid); store.set(id, prev); });
+    }
+  }
+
+  // ---------- sheet (open / edit / presets) ----------
+  let lastFocus = null;
+  function openSheet(build) {
+    lastFocus = document.activeElement;
+    manageRefresh = null;
+    const inner = $("sheet-in");
+    inner.replaceChildren();
+    build(inner);
+    $("sheet").hidden = false;
+    const f = inner.querySelector("input, button");
+    if (f) f.focus();
+  }
+  function closeSheet() {
+    manageRefresh = null;
+    $("sheet").hidden = true;
+    $("sheet-in").replaceChildren();
+    if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+  }
+  $("sheet").addEventListener("click", e => { if (e.target === $("sheet")) closeSheet(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("sheet").hidden) closeSheet(); });
+
+  function kindSeg(prefix, kind) {
+    const ub = h("input", { type: "radio", name: prefix + "-kind", id: prefix + "-kind-useby", value: "use-by", checked: kind !== "best-before" });
+    const bb = h("input", { type: "radio", name: prefix + "-kind", id: prefix + "-kind-bb", value: "best-before", checked: kind === "best-before" });
+    const el = h("div", { class: "field" }, h("span", { class: "lbl", text: "标签类型" }),
+      h("div", { class: "seg", role: "radiogroup", "aria-label": "标签类型" },
+        ub, h("label", { for: prefix + "-kind-useby" }, "Use by", h("small", { text: "到期别吃" })),
+        bb, h("label", { for: prefix + "-kind-bb" }, "Best before", h("small", { text: "最佳期" }))));
+    return { el, get: () => (bb.checked ? "best-before" : "use-by"), set: k => { bb.checked = k === "best-before"; ub.checked = !bb.checked; } };
+  }
+  // max (optional, default QTY_MAX) caps the count; onChange (optional) runs after each step.
+  function qtyStepper(id, value, max, onChange) {
+    const hi = max || QTY_MAX;
+    let v = Math.min(normQty(value), hi);
+    const out = h("output", { id, text: String(v) });
+    const dec = h("button", { type: "button", "aria-label": "少一份", text: "−" });
+    const inc = h("button", { type: "button", "aria-label": "多一份", text: "+" });
+    const sync = () => { out.textContent = String(v); dec.disabled = v <= 1; inc.disabled = v >= hi; if (onChange) onChange(v); };
+    dec.addEventListener("click", () => { v = Math.max(1, v - 1); sync(); });
+    inc.addEventListener("click", () => { v = Math.min(hi, v + 1); sync(); });
+    sync();
+    return { el: h("div", { class: "stepper", role: "group", "aria-label": "份数" }, dec, out, inc), get: () => v };
+  }
+
+  function openedSheet(id) {
+    const it = items.get(id);
+    if (!it) return;
+    openSheet(inner => {
+      const num = h("input", { type: "number", id: "open-days", min: 0, max: 60, step: 1, value: "2", inputMode: "numeric" });
+      const prev = h("div", { class: "preview" });
+      const upd = () => {
+        const n = Math.max(0, Math.min(60, parseInt(num.value, 10) || 0));
+        const nd = openedExpiry(it.date, today, n);
+        prev.replaceChildren("开封后吃完日期 ", h("b", { text: prettyDate(nd) }), nd === it.date ? (it.openedOn || it.thawedOn ? "（不晚于现在记的日期）" : "（不晚于包装日期）") : "");
+      };
+      num.addEventListener("input", upd);
+      const chips = h("div", { class: "chips" });
+      for (const n of [1, 2, 3, 5]) chips.append(h("button", { type: "button", class: "chip", text: n + " 天", onclick: () => { num.value = String(n); upd(); } }));
+      const form = h("form", { onsubmit: e => {
+        e.preventDefault();
+        const n = Math.max(0, Math.min(60, parseInt(num.value, 10) || 0));
+        store.set(id, Object.assign({}, it, { date: openedExpiry(it.date, today, n), openedOn: today }));
+        closeSheet();
+        toast("「" + it.name + "」已记为开封");
+      } , style: "display:flex;flex-direction:column;gap:12px" },
+        h("div", { class: "field" }, h("label", { for: "open-days", text: "开封后几天内吃完？" }), num),
+        chips, prev,
+        h("div", { class: "sheet-acts" },
+          h("button", { type: "submit", class: "btn-primary", text: "确定" }),
+          h("button", { type: "button", class: "btn-ghost", text: "取消", onclick: closeSheet })));
+      inner.append(h("h3", { id: "sheet-title", text: "开封了：" + it.name }),
+        h("p", { class: "sub", text: it.thawedOn ? itemDateText(it) : it.openedOn ? "已记过开封 · 现在 " + prettyDate(it.date) + " 前吃完" : "包装日期 " + kindLabel(it.kind) + " " + prettyDate(it.date) }), form);
+      upd();
+    });
+    const n = $("open-days"); if (n) n.select();
+  }
+
+  // 拿出来解冻: always a sheet (same flow for 1 portion or many), so the from-today rule and the date are shown
+  // before anything changes. Portions > 1 get a stepper (default 1, max = what's in the freezer).
+  function thawSheet(id) {
+    const it = items.get(id);
+    if (!it || it.status !== "frozen") return;
+    const q = normQty(it.qty);
+    openSheet(inner => {
+      const nd = thawDate(today);
+      const prev = h("div", { class: "preview" });
+      const upd = v => {
+        prev.replaceChildren("Use by ", h("b", { text: prettyDate(nd) }), " 前吃完",
+          q > 1 ? (v < q ? "，冷冻里留 " + (q - v) + " 份" : "，冷冻里不留") : "");
+      };
+      const step = q > 1 ? qtyStepper("thaw-qty", 1, q, upd) : null;
+      inner.append(h("h3", { id: "sheet-title", text: "拿出来解冻：" + it.name }),
+        h("p", { class: "sub", text: "从拿出冷冻室那天算：冷藏解冻约一晚 + 解冻后 24 小时内吃完" }));
+      if (step) inner.append(h("div", { class: "field" }, h("span", { class: "lbl", text: "拿几份？（冷冻里共 " + q + " 份）" }), h("div", null, step.el)));
+      inner.append(prev,
+        h("div", { class: "sheet-acts" },
+          h("button", { type: "button", class: "btn-primary", text: "拿出来解冻", onclick: () => { thaw(id, step ? step.get() : 1); closeSheet(); } }),
+          h("button", { type: "button", class: "btn-ghost", text: "取消", onclick: closeSheet })));
+      if (!step) upd(1);
+    });
+    // The stepper's − starts disabled (1 portion), so openSheet's first-button focus can miss: land on the confirm button.
+    const ok = $("sheet-in").querySelector(".btn-primary");
+    if (ok && !$("sheet-in").contains(document.activeElement)) ok.focus();
+  }
+
+  function editSheet(id) {
+    const it = items.get(id);
+    if (!it) return;
+    openSheet(inner => {
+      const name = h("input", { type: "text", id: "edit-name", maxLength: 60, value: it.name });
+      const date = h("input", { type: "date", id: "edit-date", value: it.date });
+      const kind = kindSeg("edit", it.kind);
+      const dateLbl = h("label", { for: "edit-date", text: dateFieldLabel(it.kind) });
+      kind.el.addEventListener("change", () => { dateLbl.textContent = dateFieldLabel(kind.get()); });
+      const qty = qtyStepper("edit-qty", it.qty);
+      // v11: group chips — the item's own group, else the Core group its name falls back to; tap again for none.
+      let group = editPreselect(it, core);
+      const gc = groupChips(group, g => { group = g; }, { toggle: true, extra: group, label: "分组，可不选" });
+      const msg = h("div", { class: "form-msg", role: "alert" });
+      let armed = null;
+      const delBtn = h("button", { type: "button", class: "btn-danger", text: "删除", onclick: () => {
+        if (!armed) {
+          delBtn.classList.add("armed"); delBtn.textContent = "再点一次确认删除";
+          armed = setTimeout(() => { armed = null; delBtn.classList.remove("armed"); delBtn.textContent = "删除"; }, 3000);
+          return;
+        }
+        clearTimeout(armed);
+        removeWithUndo(id); closeSheet();
+      } });
+      const form = h("form", { style: "display:flex;flex-direction:column;gap:12px", onsubmit: e => {
+        e.preventDefault();
+        const nm = name.value.trim();
+        if (!nm) { msg.textContent = "名称不能为空"; name.focus(); return; }
+        if (!isISODate(date.value)) { msg.textContent = "请选一个日期"; date.focus(); return; }
+        // v11: the chosen chip decides the stored group (replaces the old "rename drops the group" rule); none → no key.
+        const body = withGroup(Object.assign({}, it, { name: nm.slice(0, 60), date: date.value, kind: kind.get(), qty: qty.get() }), group);
+        if (body.name !== it.name || body.date !== it.date || body.kind !== it.kind || body.qty !== normQty(it.qty) ||
+            (body.group || "") !== cleanGroup(it.group)) store.set(id, body);
+        if (body.group && recalledGroup(groupMem, body.name) !== body.group) store.saveGroupMem(rememberGroup(groupMem, body.name, body.group));
+        closeSheet();
+      } },
+        h("div", { class: "field" }, h("label", { for: "edit-name", text: "名称" }), name),
+        h("div", { class: "field" }, h("span", { class: "lbl", text: "分组 · 可不选（选「肉」「熟食」才算进肉还够几顿）" }), gc.el),
+        h("div", { class: "field" }, dateLbl, date),
+        kind.el,
+        h("div", { class: "field" }, h("span", { class: "lbl", text: "份数" + (it.status === "frozen" ? "（冷冻的全部份数）" : "") }), h("div", null, qty.el)),
+        msg,
+        h("div", { class: "sheet-acts" },
+          h("button", { type: "submit", class: "btn-primary", text: "保存" }),
+          h("button", { type: "button", class: "btn-ghost", text: "取消", onclick: closeSheet })),
+        h("div", { class: "sheet-acts" }, delBtn));
+      inner.append(h("h3", { id: "sheet-title", text: "修改" }));
+      if (isISODate(it.thawedOn)) inner.append(h("p", { class: "sub", text: "已解冻 · 别再冻" }));
+      inner.append(form);
+    });
+  }
+
+  function onListClick(e) {
+    const b = e.target.closest("button[data-act]");
+    if (!b || !store) return;
+    const id = b.getAttribute("data-id");
+    const act = b.getAttribute("data-act");
+    if (act === "eat") eat(id);
+    else if (act === "open") openedSheet(id);
+    else if (act === "freeze") freeze(id);
+    else if (act === "thaw") thawSheet(id);
+    else if (act === "edit") editSheet(id);
+  }
+  $("list").addEventListener("click", onListClick);
+  $("frozen-list").addEventListener("click", onListClick);
+
+  // ---------- presets: tap to fill ----------
+  function setDateMode(m) {
+    dateMode = m;
+    const note = $("date-note");
+    note.className = "date-note" + (m === "pick" ? " pick" : "");
+    note.textContent = m === "est" ? "估计日期（散装无印日期）" : m === "pick" ? "按包装上的日期选" : "";
+    note.hidden = !m;
+    $("date-field").classList.toggle("need", m === "pick");
+  }
+  function setAddKind(k) { $("add-kind-bb").checked = k === "best-before"; $("add-kind-useby").checked = k !== "best-before"; syncDateLabel(); }
+  function addKind() { return $("add-kind-bb").checked ? "best-before" : "use-by"; }
+  function syncDateLabel() { $("add-date-lbl").textContent = dateFieldLabel(addKind()); }
+  // The only writer of the add-form date: keeps the value, its source and the empty-state overlay in step.
+  function setAddDate(v, src) {
+    $("add-date").value = v || "";
+    dateSrc = $("add-date").value ? src : "";
+    $("date-wrap").classList.toggle("is-empty", !$("add-date").value);
+    markChip();
+  }
+  // presetISO: today + days for a loose-produce preset, "" for packaged food (date comes from the package).
+  function fillFrom(name, kind, presetISO) {
+    $("add-name").value = name;
+    setAddKind(kind);
+    const r = applyPresetDate($("add-date").value, dateSrc, presetISO);
+    setAddDate(r.date, r.src);
+    $("add-msg").textContent = "";
+    setDateMode(r.note);
+  }
+  $("presets").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.hasAttribute("data-core")) {
+      const p = core[+b.getAttribute("data-core")];
+      if (p) { fillFrom(p.name, p.kind, presetDate(p, today)); preselectAddGroup(true); }
+    } else if (b.hasAttribute("data-sat")) {
+      const s = currentSats[+b.getAttribute("data-sat")];
+      if (s) { fillFrom(s.name, s.kind, ""); preselectAddGroup(true); }
+    } else if (b.hasAttribute("data-pin")) {
+      const s = currentSats[+b.getAttribute("data-pin")];
+      if (s) promoteSheet(s);
+    }
+  });
+
+  function groupNames() {
+    const gs = groupCore(core).map(g => g.group);
+    if (!gs.includes(DEFAULT_GROUP)) gs.push(DEFAULT_GROUP);
+    return gs;
+  }
+  // opts (v11): toggle → tapping the pressed chip again deselects (onPick("")); extra → also offer this group.
+  function groupChips(selected, onPick, opts) {
+    const o = opts || {};
+    const wrap = h("div", { class: "chips" + (o.toggle ? " gchips" : ""), role: "group", "aria-label": o.label || "分组" });
+    const paint = v => { for (const c of wrap.children) c.setAttribute("aria-pressed", String(c.dataset.g === v)); };
+    for (const g of groupChoices(groupNames(), o.extra)) wrap.append(h("button", { type: "button", class: "chip", "data-g": g, text: g, onclick: e => {
+      const v = o.toggle && e.currentTarget.getAttribute("aria-pressed") === "true" ? "" : g;
+      paint(v); onPick(v);
+    } }));
+    paint(selected);
+    return { el: wrap, paint };
+  }
+  // v11: add-form group row. Rebuilt only when the chip list changes (keeps focus on a chip across renders).
+  function setAddGroup(g, src) { addGroup = cleanGroup(g); addGroupSrc = addGroup ? src : ""; renderAddGroups(); }
+  function renderAddGroups() {
+    const box = $("add-groups");
+    const names = groupChoices(groupNames(), addGroup);
+    const key = names.join("\n");
+    if (key !== addGroupKey || !box.firstChild) {
+      addGroupKey = key;
+      box.replaceChildren(groupChips(addGroup, g => { addGroup = g; addGroupSrc = g ? "user" : ""; },
+        { toggle: true, extra: addGroup, label: "分组，可不选" }).el);
+    }
+    for (const c of box.querySelectorAll(".chip")) c.setAttribute("aria-pressed", String(c.dataset.g === addGroup));
+  }
+  function preselectAddGroup(force) {
+    const r = nextAddGroup(addGroup, addGroupSrc, addPreselect(groupMem, core, $("add-name").value), force);
+    setAddGroup(r.group, r.src);
+  }
+
+  function promoteSheet(s) {
+    openSheet(inner => {
+      let group = DEFAULT_GROUP;
+      const gc = groupChips(group, g => { group = g; });
+      inner.append(h("h3", { id: "sheet-title", text: "放进常用：" + s.name }),
+        h("p", { class: "sub", text: (s.kind === "best-before" ? "Best before" : "Use by") + " · 选一个分组" }),
+        gc.el,
+        h("div", { class: "sheet-acts" },
+          h("button", { type: "button", class: "btn-primary", text: "放进常用", onclick: () => {
+            if (!core.some(p => normName(p.name) === normName(s.name))) {
+              store.savePresets(core.concat([cleanPreset({ name: s.name, kind: s.kind, group })]));
+            }
+            closeSheet();
+            toast("「" + s.name + "」已放进常用 · " + group);
+          } }),
+          h("button", { type: "button", class: "btn-ghost", text: "取消", onclick: closeSheet })));
+    });
+  }
+
+  // ---------- 管理常用 ----------
+  function manageSheet() {
+    openSheet(inner => {
+      let editing = -1;
+      const name = h("input", { type: "text", id: "mg-name", maxLength: 60, placeholder: "例如：酸奶" });
+      const kind = kindSeg("mg", "use-by");
+      const group = h("input", { type: "text", id: "mg-group", maxLength: 8, placeholder: DEFAULT_GROUP, list: "mg-groups" });
+      const groupList = h("datalist", { id: "mg-groups" });
+      const days = h("input", { type: "number", id: "mg-days", min: 0, max: PRESET_DAYS_MAX, step: 1, inputMode: "numeric", placeholder: "留空" });
+      const msg = h("div", { class: "form-msg", role: "alert" });
+      const submit = h("button", { type: "submit", class: "btn-primary", text: "加入常用" });
+      const cancelEdit = h("button", { type: "button", class: "btn-ghost", text: "取消修改", hidden: true, onclick: () => resetForm() });
+      const list = h("ul", { class: "mlist" });
+      const empty = h("p", { class: "sub", text: "还没有常用食物。" });
+      let armed = null;
+
+      function resetForm() {
+        editing = -1; name.value = ""; group.value = ""; days.value = ""; kind.set("use-by");
+        submit.textContent = "加入常用"; cancelEdit.hidden = true; msg.textContent = "";
+        paintList();
+      }
+      function startEdit(i) {
+        const p = core[i]; if (!p) return;
+        editing = i; name.value = p.name; group.value = p.group; days.value = p.days != null ? String(p.days) : ""; kind.set(p.kind);
+        submit.textContent = "保存修改"; cancelEdit.hidden = false; msg.textContent = "";
+        paintList(); name.focus();
+      }
+      function paintList() {
+        groupList.replaceChildren(...groupNames().map(g => h("option", { value: g })));
+        list.replaceChildren();
+        empty.hidden = core.length > 0;
+        core.forEach((p, i) => {
+          const isArmed = armed && armed.i === i;
+          list.append(h("li", { class: "mrow" + (i === editing ? " editing" : "") },
+            h("div", { class: "body" }, h("div", { class: "name", text: p.name }),
+              h("div", { class: "meta", text: p.group + " · " + (p.kind === "best-before" ? "Best before" : "Use by") + " · " + (p.days != null ? "约 " + p.days + " 天" : "按包装日期") })),
+            h("button", { type: "button", class: "mbtn", "aria-label": "上移 " + p.name, text: "↑", disabled: i === 0, onclick: () => move(i, -1) }),
+            h("button", { type: "button", class: "mbtn", "aria-label": "下移 " + p.name, text: "↓", disabled: i === core.length - 1, onclick: () => move(i, 1) }),
+            h("button", { type: "button", class: "mbtn", text: "修改", onclick: () => startEdit(i) }),
+            h("button", { type: "button", class: "mbtn" + (isArmed ? " armed" : ""), text: isArmed ? "确认删除" : "删除", "aria-label": "删除 " + p.name, onclick: () => del(i) })));
+        });
+      }
+      function move(i, d) {
+        const j = i + d;
+        if (editing === i) editing = j; else if (editing === j) editing = i;
+        store.savePresets(moveIn(core, i, d));
+      }
+      function del(i) {
+        if (!armed || armed.i !== i) {
+          if (armed) clearTimeout(armed.t);
+          armed = { i, t: setTimeout(() => { armed = null; paintList(); }, 3000) };
+          paintList(); return;
+        }
+        clearTimeout(armed.t); armed = null;
+        if (editing === i) resetForm(); else if (editing > i) editing--;
+        store.savePresets(core.filter((_, k) => k !== i));
+      }
+      const form = h("form", { style: "display:flex;flex-direction:column;gap:10px", onsubmit: e => {
+        e.preventDefault();
+        const dv = days.value.trim();
+        const dn = dv === "" ? null : Number(dv);
+        if (dn !== null && cleanDays(dn) === null) { msg.textContent = "天数填 0–" + PRESET_DAYS_MAX + " 的整数，或者留空"; days.focus(); return; }
+        const p = cleanPreset({ name: name.value, kind: kind.get(), group: group.value, days: dn === null ? undefined : dn });
+        if (!p) { msg.textContent = "先写上名称"; name.focus(); return; }
+        const dup = core.findIndex(x => normName(x.name) === normName(p.name));
+        if (dup >= 0 && dup !== editing) { msg.textContent = "「" + core[dup].name + "」已经在常用里了"; name.focus(); return; }
+        const nextList = editing >= 0 ? core.map((x, k) => (k === editing ? p : x)) : core.concat([p]);
+        store.savePresets(nextList);
+        const wasEdit = editing >= 0;
+        resetForm();
+        msg.textContent = "";
+        if (!wasEdit) name.focus();
+      } },
+        h("div", { class: "field" }, h("label", { for: "mg-name", text: "名称" }), name),
+        kind.el,
+        h("div", { class: "days-row" },
+          h("div", { class: "field" }, h("label", { for: "mg-group", text: "分组（如 熟食、肉、蔬菜）" }), group, groupList),
+          h("div", { class: "field" }, h("label", { for: "mg-days", text: "大约放几天（散装才填）" }), days)),
+        msg,
+        h("div", { class: "sheet-acts" }, submit, cancelEdit));
+      inner.append(h("h3", { id: "sheet-title", text: "管理常用" }),
+        h("p", { class: "sub", text: "带包装的食物不填天数，点了之后按包装日期选；散装没有印日期的才填大约放几天。" }),
+        form,
+        h("h4", { class: "sec", text: "常用列表（按这个顺序显示）" }),
+        empty, list,
+        h("div", { class: "sheet-acts" }, h("button", { type: "button", class: "btn-ghost", text: "完成", onclick: closeSheet })));
+      paintList();
+      manageRefresh = () => {
+        if (editing >= core.length) resetForm(); else paintList();
+      };
+    });
+  }
+  $("manage-btn").addEventListener("click", () => { if (store) manageSheet(); });
+
+  // ---------- add form ----------
+  function renderQuickChips() {
+    chipsDay = today;
+    $("add-chips").replaceChildren(...QUICK_DAYS.map(n => {
+      const c = chipLabel(today, n);
+      return h("button", { type: "button", class: "qchip", "data-days": String(n), "aria-label": c.aria },
+        h("span", { class: "m", text: c.main }), h("span", { class: "s", text: c.sub }));
+    }));
+    markChip();
+  }
+  function markChip() {
+    const v = $("add-date").value;
+    for (const c of $("add-chips").querySelectorAll(".qchip")) {
+      c.setAttribute("aria-pressed", String(isISODate(v) && addDays(today, +c.dataset.days) === v));
+    }
+  }
+  function setAddQty(n) {
+    addQty = Math.max(1, Math.min(QTY_MAX, n));
+    $("qty-out").textContent = String(addQty);
+    $("qty-dec").disabled = addQty <= 1;
+    $("qty-inc").disabled = addQty >= QTY_MAX;
+  }
+  $("qty-dec").addEventListener("click", () => setAddQty(addQty - 1));
+  $("qty-inc").addEventListener("click", () => setAddQty(addQty + 1));
+  $("add-chips").addEventListener("click", e => {
+    const c = e.target.closest(".qchip");
+    if (!c) return;
+    setAddDate(addDays(today, +c.dataset.days), "user");
+    setDateMode("");
+    $("add-msg").textContent = "";
+    $("add-name").focus();
+  });
+  const onDateInput = () => {
+    setAddDate($("add-date").value, "user");
+    if (dateMode) setDateMode("");
+    if ($("add-date").value) $("add-msg").textContent = "";
+  };
+  $("add-date").addEventListener("input", onDateInput);
+  $("add-date").addEventListener("change", onDateInput);
+  $("add-date").addEventListener("blur", () => $("date-wrap").classList.toggle("is-empty", !$("add-date").value));
+  for (const r of document.querySelectorAll('input[name="add-kind"]')) r.addEventListener("change", syncDateLabel);
+  // Typing the name by hand means the preset no longer describes this entry: drop its note, keep the date.
+  $("add-name").addEventListener("input", () => { if (dateMode) setDateMode(""); preselectAddGroup(false); });
+  $("add-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const msg = $("add-msg");
+    const name = $("add-name").value.trim();
+    const date = $("add-date").value;
+    if (!name) { msg.textContent = "先写上食物名称"; $("add-name").focus(); return; }
+    if (!isISODate(date)) { msg.textContent = "请选一个日期"; setDateMode("pick"); $("add-date").focus(); return; }
+    if (!store) { msg.textContent = "还在准备，请稍等一下再添加"; return; }
+    msg.textContent = "";
+    const kind = addKind();
+    // v11: the item carries exactly the chosen chip (none → no group key); a chosen chip is remembered for the name.
+    const body = withGroup({ name: name.slice(0, 60), date, kind, status: "active", openedOn: null, frozenOn: null, thawedOn: null, createdAt: new Date().toISOString(), qty: addQty }, addGroup);
+    if (body.group) store.saveGroupMem(rememberGroup(groupMem, body.name, body.group));
+    setAddGroup("", "");
+    const day = today;
+    const newItemId = newId();
+    addedLog.push(newItemId);
+    store.set(newItemId, body).then(ok => {
+      if (!ok) return;
+      const hid = nameId(body.name);
+      if (hid) store.setHistory(hid, historyNext(history.get(hid), body.name, kind, day));
+    });
+    $("add-name").value = "";
+    setAddDate("", "");
+    setAddKind("use-by");
+    setDateMode("");
+    setAddQty(1);
+    $("add-name").focus();
+    toast(addedToastText(body.name, body.qty, kind, date));
+  });
+
+  $("recent-list").addEventListener("click", e => {
+    const b = e.target.closest("button[data-del]");
+    if (!b || !store) return;
+    const hadFocus = document.activeElement === b;
+    removeWithUndo(b.getAttribute("data-del"));
+    if (hadFocus) $("recent-h").focus();
+  });
+
+  // ---------- bottom tabs ----------
+  // Every open starts on 清单 (the last tab is not remembered); #add / #list in a link picks one.
+  const TABS = ["list", "add"];
+  const tabScroll = { list: 0, add: 0 };
+  let curTab = "list";
+  const finePointer = () => window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches;
+  function showTab(name, opts) {
+    if (!TABS.includes(name)) return;
+    if (name !== curTab) {
+      tabScroll[curTab] = window.scrollY;
+      // Focus inside the panel being hidden (e.g. 去录入) moves to the new tab, never into a field.
+      const strand = $("panel-" + curTab).contains(document.activeElement);
+      curTab = name;
+      for (const t of TABS) {
+        const on = t === name;
+        $("tab-" + t).setAttribute("aria-selected", String(on));
+        $("tab-" + t).tabIndex = on ? 0 : -1;
+        $("panel-" + t).hidden = !on;
+      }
+      window.scrollTo(0, tabScroll[name] || 0);
+      if (strand) $("tab-" + name).focus({ preventScroll: true });
+    }
+    // Desktop only: a touch device would pop the keyboard over the presets.
+    if (opts && opts.focus && name === "add" && finePointer()) $("add-name").focus({ preventScroll: true });
+  }
+  for (const t of TABS) $("tab-" + t).addEventListener("click", e => showTab(t, { focus: e.detail > 0 }));
+  $("tab-list").parentNode.addEventListener("keydown", e => {
+    const i = TABS.indexOf(curTab);
+    let j = -1;
+    if (e.key === "ArrowRight") j = (i + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") j = (i + TABS.length - 1) % TABS.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = TABS.length - 1;
+    if (j < 0) return;
+    e.preventDefault();
+    showTab(TABS[j]);
+    $("tab-" + TABS[j]).focus();
+  });
+  window.addEventListener("hashchange", () => { const t = tabFromHash(location.hash); if (t) showTab(t); });
+  // Touch: hide the bar while the keyboard is up (text/number fields; the date field opens a picker instead).
+  if (window.matchMedia && matchMedia("(pointer: coarse)").matches) {
+    const typingField = el => el && el.matches && el.matches('input[type="text"], input[type="number"], input[type="search"], input:not([type])');
+    document.addEventListener("focusin", e => { if (typingField(e.target)) document.body.classList.add("typing"); });
+    document.addEventListener("focusout", () => setTimeout(() => { if (!typingField(document.activeElement)) document.body.classList.remove("typing"); }, 0));
+  }
+
+  // Re-render when the day may have changed (page left open overnight, phone woken up). Render only, never writes.
+  setInterval(() => { if (localToday() !== today) { render(); markChip(); } }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); markChip(); } });
+
+  // ---------- boot ----------
+  showTab(tabFromHash(location.hash) || "list");
+  setAddDate("", "");
+  syncDateLabel();
+  setAddQty(1);
+  render();
+
+  async function boot() {
+    let db = null, user = null;
+    try {
+      if (window.claude && typeof window.claude.use === "function") {
+        [db, user] = await Promise.all([window.claude.use("db"), window.claude.use("user")]);
+      }
+    } catch (e) { console.warn("capability lookup failed", e); }
+    let uid = null;
+    if (db && user) { try { uid = await user.id(); } catch (e) { uid = null; } }
+    if (db && uid) {
+      store = makeDbStore(db, uid);
+    } else {
+      store = makeLocalStore();
+      setSync("仅本机");
+    }
+    store.start();
+    if (store.mode === "local") {
+      setBanner("未连接云端，数据只保存在这台设备" + (store.ok ? "" : "（这台设备也存不住，关掉页面后会丢失）"));
+    }
+  }
+  boot();
+})();
+</script>
