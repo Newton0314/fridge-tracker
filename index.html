@@ -357,6 +357,14 @@ body.typing .toast { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px
 .btn-danger { min-height: 50px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--expired); background: transparent; color: var(--expired); font-weight: 600; }
 .btn-danger.armed { background: var(--expired); color: var(--surface); }
 .preview { font-size: 14px; color: var(--muted); }
+/* v12: 导入 / 导出 — a quiet link at the foot of 录入, and the sheet's text boxes */
+.data-foot { display: flex; justify-content: center; }
+.data-foot .link-btn { min-height: 44px; margin: 0; padding: 0 12px; }
+.sheet textarea { width: 100%; min-height: 96px; max-height: 30vh; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--fg); font-family: var(--font-num); font-size: 12px; line-height: 1.4; resize: vertical; word-break: break-all; }
+.sheet .btn-primary:disabled, .sheet .btn-danger:disabled { opacity: .45; cursor: default; }
+.data-msg { margin: 0; font-size: 14px; }
+.data-msg.err { color: var(--expired); }
 .preview b { color: var(--fg); font-family: var(--font-num); }
 @media (prefers-reduced-motion: no-preference) {
   .sheet-in { animation: up .18s ease-out; }
@@ -452,6 +460,8 @@ body.typing .toast { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px
       <p class="recent-empty" id="recent-empty">这次添加的会列在这里，录错了可以直接删掉。</p>
       <ul class="mlist" id="recent-list"></ul>
     </section>
+
+    <div class="data-foot"><button type="button" class="link-btn" id="data-btn">导入 / 导出数据</button></div>
   </div>
 </div>
 
@@ -1009,6 +1019,115 @@ function groupChoices(names, extra) {
   if (g && !out.includes(g)) out.push(g);
   return out;
 }
+// Stored item body → cleaned body, or null (no name / no valid date). v12: moved here from the page script
+// (unchanged) so parseImport can use it.
+function cleanItem(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 60) : "";
+  if (!name || !isISODate(raw.date)) return null;
+  const out = {
+    name,
+    date: raw.date,
+    kind: raw.kind === "best-before" ? "best-before" : "use-by",
+    status: raw.status === "frozen" ? "frozen" : "active",
+    openedOn: isISODate(raw.openedOn) ? raw.openedOn : null,
+    frozenOn: isISODate(raw.frozenOn) ? raw.frozenOn : null,
+    thawedOn: isISODate(raw.thawedOn) ? raw.thawedOn : null,
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+    qty: normQty(raw.qty)
+  };
+  const g = cleanGroup(raw.group);   // v6: only items added from a Core preset carry one
+  if (g) out.group = g;
+  return out;
+}
+// ---------- v12: 导出 / 导入 all data as one text blob (copy / paste between devices) ----------
+// Format 1: {app, format, exportedAt, data:{items:{id:body}, history:{id:body}, presets:{core:[…]}, lunch:{date:body},
+// mood:{week:body}, groupmem:{list:[…]}}}. Every record goes through the same clean* rules the stores use on load.
+const EXPORT_APP = "expiry-tracker";
+const EXPORT_FORMAT = 1;
+// A doc id we can safely write back (db doc id / object key): non-empty, no "/", not a path dot, no prototype keys.
+function isSafeId(id) {
+  return typeof id === "string" && id.length >= 1 && id.length <= 200 && id.indexOf("/") < 0 &&
+    id !== "." && id !== ".." && id !== "__proto__" && id !== "constructor" && id !== "prototype";
+}
+function entriesOf(m) {
+  if (m instanceof Map) return Array.from(m.entries());
+  return m && typeof m === "object" ? Object.keys(m).map(k => [k, m[k]]) : [];
+}
+// Lunch / mood bodies keep exactly the fields the app writes: type|score, plus at when it is a string.
+function lunchBody(raw) { const t = cleanLunch(raw); if (!t) return null; const b = { type: t }; if (typeof raw.at === "string") b.at = raw.at; return b; }
+function moodBody(raw) { const s = cleanMood(raw); if (s === null) return null; const b = { score: s }; if (typeof raw.at === "string") b.at = raw.at; return b; }
+// Cleans one data section; returns {out, dropped}. raw must be an object (or missing → empty).
+function cleanSection(raw, keyOk, clean) {
+  const out = {}; let dropped = 0;
+  for (const [k, v] of entriesOf(raw)) {
+    const c = keyOk(k) ? clean(v) : null;
+    if (c === null || c === undefined) { dropped++; continue; }
+    out[k] = c;
+  }
+  return { out, dropped };
+}
+// data (any of Map / object per section, core list, groupmem object) → cleaned plain export data + counts + dropped.
+function cleanExportData(d) {
+  let dropped = 0;
+  const sec = (raw, keyOk, clean) => { const r = cleanSection(raw, keyOk, clean); dropped += r.dropped; return r.out; };
+  const items = sec(d.items, isSafeId, cleanItem);
+  const history = sec(d.history, isSafeId, cleanHistory);
+  const lunch = sec(d.lunch, isISODate, lunchBody);
+  const mood = sec(d.mood, isISODate, moodBody);
+  const rawCore = Array.isArray(d.core) ? d.core : [];
+  const core = cleanCore({ core: rawCore });
+  dropped += rawCore.length - core.length;
+  const rawList = Array.isArray(d.groupList) ? d.groupList : [];
+  const groupmem = groupMemDoc(cleanGroupMem({ list: rawList }));
+  dropped += Math.max(0, rawList.length - groupmem.list.length);
+  const data = { items, history, presets: { core }, lunch, mood, groupmem };
+  return { data, counts: exportCounts(data), dropped };
+}
+function exportCounts(data) {
+  return { items: Object.keys(data.items).length, history: Object.keys(data.history).length, lunch: Object.keys(data.lunch).length,
+    mood: Object.keys(data.mood).length, presets: data.presets.core.length, groupmem: data.groupmem.list.length };
+}
+// state: {items, history, lunch, mood: Map or {id: body}; core: [preset]; groupMem: normName → group object}.
+function buildExport(state, nowISO) {
+  const s = state || {};
+  const r = cleanExportData({ items: s.items, history: s.history, lunch: s.lunch, mood: s.mood, core: s.core,
+    groupList: groupMemDoc(s.groupMem || {}).list });
+  return JSON.stringify({ app: EXPORT_APP, format: EXPORT_FORMAT, exportedAt: String(nowISO || ""), data: r.data });
+}
+// Pasted text → {ok:true, data, counts, dropped} | {ok:false, error}. Tolerates surrounding whitespace / text and line
+// breaks a messenger or Notes may insert (JSON.stringify output never holds a raw line break, so removing them is safe).
+function parseImport(text) {
+  if (typeof text !== "string" || !text.trim()) return { ok: false, error: "请先粘贴导出的文字" };
+  const t = text.replace(/^\uFEFF/, "").replace(/[\u200B-\u200D\u2060]/g, "").trim();
+  const flat = t.replace(/[\r\n\u2028\u2029]+/g, "");
+  const tries = [t, flat];
+  for (const x of [t, flat]) { const a = x.indexOf("{"), b = x.lastIndexOf("}"); if (a >= 0 && b > a) tries.push(x.slice(a, b + 1)); }
+  let obj, parsed = false;
+  for (const x of tries) { try { obj = JSON.parse(x); parsed = true; break; } catch (e) { /* next */ } }
+  if (!parsed || !obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, error: "看不懂这段文字，请粘贴完整的导出内容" };
+  if (obj.app !== EXPORT_APP) return { ok: false, error: "这不是「今天先吃哪个」导出的数据" };
+  if (typeof obj.format !== "number" || !Number.isInteger(obj.format) || obj.format < 1) return { ok: false, error: "导出数据的版本号不对" };
+  if (obj.format > EXPORT_FORMAT) return { ok: false, error: "这份数据来自更新的版本，请先更新应用" };
+  const d = obj.data;
+  const isObj = v => v && typeof v === "object" && !Array.isArray(v);
+  if (!isObj(d)) return { ok: false, error: "导出数据不完整" };
+  for (const k of ["items", "history", "lunch", "mood", "presets", "groupmem"]) {
+    if (d[k] !== undefined && !isObj(d[k])) return { ok: false, error: "导出数据格式不对" };
+  }
+  if (d.presets && d.presets.core !== undefined && !Array.isArray(d.presets.core)) return { ok: false, error: "导出数据格式不对" };
+  if (d.groupmem && d.groupmem.list !== undefined && !Array.isArray(d.groupmem.list)) return { ok: false, error: "导出数据格式不对" };
+  const r = cleanExportData({ items: d.items, history: d.history, lunch: d.lunch, mood: d.mood,
+    core: d.presets && d.presets.core, groupList: d.groupmem && d.groupmem.list });
+  return { ok: true, data: r.data, counts: r.counts, dropped: r.dropped };
+}
+// Preview line: 清单 N · 历史 N · 午餐 N · 心情 N · 常用 N · 分组 N (+ dropped when any).
+function importSummary(counts, dropped) {
+  const c = counts || {};
+  const s = "清单 " + (c.items || 0) + " · 历史 " + (c.history || 0) + " · 午餐 " + (c.lunch || 0) + " · 心情 " + (c.mood || 0) +
+    " · 常用 " + (c.presets || 0) + " · 分组 " + (c.groupmem || 0);
+  return dropped > 0 ? s + "（另有 " + dropped + " 条无效，已跳过）" : s;
+}
 /* ===== @pure-end ===== */
 </script>
 
@@ -1049,6 +1168,7 @@ function groupChoices(names, extra) {
   let dateSrc = "";            // "" (empty) | "user" (picked via input or chip) | "auto" (from a days-preset)
   let chipsDay = "";           // the day the quick-date chips were built for
   let manageRefresh = null;    // re-renders the open 管理常用 sheet's list when presets change
+  let importing = false;       // v12: an import is running — its sheet can't be closed, no second import starts
   let meatOnly = false;         // v8: 只看肉 view filter — session only, every load starts on 全部
   let frozenOpenBefore = false; // v8: the 冷冻 <details> open state to restore when 只看肉 turns off
   let addGroup = "";           // v11: group chip chosen in the add form ("" = none)
@@ -1074,25 +1194,6 @@ function groupChoices(names, extra) {
     return "i" + Date.now().toString(36) + r;
   }
   function prettyDate(iso) { return prettyDateCN(iso); }
-  function cleanItem(raw) {
-    if (!raw || typeof raw !== "object") return null;
-    const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 60) : "";
-    if (!name || !isISODate(raw.date)) return null;
-    const out = {
-      name,
-      date: raw.date,
-      kind: raw.kind === "best-before" ? "best-before" : "use-by",
-      status: raw.status === "frozen" ? "frozen" : "active",
-      openedOn: isISODate(raw.openedOn) ? raw.openedOn : null,
-      frozenOn: isISODate(raw.frozenOn) ? raw.frozenOn : null,
-      thawedOn: isISODate(raw.thawedOn) ? raw.thawedOn : null,
-      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
-      qty: normQty(raw.qty)
-    };
-    const g = cleanGroup(raw.group);   // v6: only items added from a Core preset carry one
-    if (g) out.group = g;
-    return out;
-  }
   function historyList() { return Array.from(history.values()); }
 
   // ---------- per-doc write queue: one write at a time per document ----------
@@ -1129,7 +1230,7 @@ function groupChoices(names, extra) {
     }
     function write(key, obj) {
       mem[key] = obj;
-      try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { ok = false; }
+      try { localStorage.setItem(key, JSON.stringify(obj)); return true; } catch (e) { ok = false; return false; }
     }
     function loadItems() {
       const obj = read(LS_KEY, {}), m = new Map();
@@ -1171,6 +1272,7 @@ function groupChoices(names, extra) {
     return {
       mode: "local",
       get ok() { return ok; },
+      get ready() { return loaded; },   // v12: everything is read in start()
       start() {
         items = loadItems(); history = loadHistory(); core = cleanCore(read(LS_PRESETS, {}));
         lunch = loadLunch(); mood = loadMood(); groupMem = cleanGroupMem(read(LS_GROUPMEM, {}));
@@ -1188,6 +1290,19 @@ function groupChoices(names, extra) {
       savePresets(list) {
         core = list; render();
         return enqueue("p", async () => { write(LS_PRESETS, Object.assign({}, read(LS_PRESETS, {}), { core: list })); return true; });
+      },
+      // v12 导入: data = parseImport(...).data. Waits for queued writes, writes every key, reloads from storage.
+      async replaceAll(data) {
+        await Promise.all(Array.from(queues.values()).map(q => q.catch(() => {})));
+        const res = [
+          write(LS_KEY, data.items), write(LS_HISTORY, data.history), write(LS_LUNCH, data.lunch), write(LS_MOOD, data.mood),
+          write(LS_PRESETS, Object.assign({}, read(LS_PRESETS, {}), { core: data.presets.core })),
+          write(LS_GROUPMEM, data.groupmem)
+        ];
+        items = loadItems(); history = loadHistory(); core = cleanCore(read(LS_PRESETS, {}));
+        lunch = loadLunch(); mood = loadMood(); groupMem = cleanGroupMem(read(LS_GROUPMEM, {}));
+        render();
+        return res.every(Boolean);
       }
     };
   }
@@ -1211,6 +1326,10 @@ function groupChoices(names, extra) {
     const pending = new Map();   // "e:id" | "h:id" -> body | null(deleted), while a write is queued
     let pendingCore = null;      // latest Core list not yet confirmed
     let timer = null;
+    const heard = new Set();     // v12: listeners that delivered a server (not cache) snapshot (e, p, h, l, m, g)
+    const fresh = snap => !(snap && snap.metadata && snap.metadata.fromCache);   // no metadata → not from cache
+    const rawIds = { e: new Set(), h: new Set(), l: new Set(), m: new Set() };   // v12: every doc id seen, valid or not
+    const seen = (t, snap) => { rawIds[t] = new Set(snap.docs.map(d => d.id)); };
 
     // What the page shows = confirmed state with this page's own queued writes laid over it,
     // so an older snapshot arriving mid-burst cannot roll back a newer local change.
@@ -1225,9 +1344,9 @@ function groupChoices(names, extra) {
       groupMem = pendingMem || serverMem;
       render();
     }
-    function write(t, id, body, op) {
+    function write(t, id, body, op, quiet) {
       const key = t + ":" + id;
-      pending.set(key, body); refresh();
+      pending.set(key, body); if (!quiet) refresh();
       return enqueue(key, () => withRetry(op)).then(() => {
         if (body === null) server[t].delete(id); else server[t].set(id, body);
         return true;
@@ -1241,6 +1360,7 @@ function groupChoices(names, extra) {
     }
     return {
       mode: "db",
+      get ready() { return heard.size === 6; },   // v12: every collection / doc has been read once from the server
       start() {
         setSync("正在读取…");
         timer = setTimeout(() => {
@@ -1250,7 +1370,7 @@ function groupChoices(names, extra) {
         col.onSnapshot(snap => {
           const m = new Map();
           for (const d of snap.docs) { const c = cleanItem(d.data()); if (c) m.set(d.id, c); }
-          server.e = m; loaded = true;
+          server.e = m; loaded = true; seen("e", snap); if (fresh(snap)) heard.add("e");
           if (!snap.metadata.fromCache) {
             if (timer) { clearTimeout(timer); timer = null; }
             setBanner(""); setSync("已同步 · 仅你可见");
@@ -1266,29 +1386,30 @@ function groupChoices(names, extra) {
         });
         listen(pdoc, snap => {
           serverPresets = snap.exists && snap.data() ? snap.data() : {};
-          presetsLoaded = true;
+          presetsLoaded = true; if (fresh(snap)) heard.add("p");
           refresh();
         }, "presets");
         listen(hcol, snap => {
           const m = new Map();
           for (const d of snap.docs) { const c = cleanHistory(d.data()); if (c) m.set(d.id, c); }
-          server.h = m;
+          server.h = m; seen("h", snap); if (fresh(snap)) heard.add("h");
           refresh();
         }, "history");
         listen(lcol, snap => {
           const m = new Map();
           for (const d of snap.docs) { const b = d.data(); if (isISODate(d.id) && cleanLunch(b)) m.set(d.id, b); }
-          server.l = m; lunchLoaded = true;
+          server.l = m; lunchLoaded = true; seen("l", snap); if (fresh(snap)) heard.add("l");
           refresh();
         }, "lunch");
         listen(mcol, snap => {
           const m = new Map();
           for (const d of snap.docs) { const b = d.data(); if (isISODate(d.id) && cleanMood(b) !== null) m.set(d.id, b); }
-          server.m = m;
+          server.m = m; seen("m", snap); if (fresh(snap)) heard.add("m");
           refresh();
         }, "mood");
         listen(gdoc, snap => {
           serverMem = cleanGroupMem(snap.exists && snap.data() ? snap.data() : {});
+          if (fresh(snap)) heard.add("g");
           refresh();
         }, "groupmem");
       },
@@ -1319,6 +1440,28 @@ function groupChoices(names, extra) {
           if (!queues.has("p")) { pendingCore = null; refresh(); }
           return ok;
         });
+      },
+      // v12 导入: data = parseImport(...).data. Sets every imported doc, deletes every known doc (confirmed, raw id
+      // seen in a snapshot even if invalid, or queued) that the import lacks, and writes the presets (other fields kept) and groupmem docs — all through
+      // the same queue / pending / withRetry / writeErr path as single edits. Resolves true only if every write landed.
+      replaceAll(data) {
+        const ops = [];
+        const plan = [["e", col, data.items], ["h", hcol, data.history], ["l", lcol, data.lunch], ["m", mcol, data.mood]];
+        for (const [t, c, target] of plan) {
+          const ids = new Set([...server[t].keys(), ...rawIds[t]]);   // raw ids: docs that fail clean* go too
+          for (const k of pending.keys()) if (k[0] === t) ids.add(k.slice(2));
+          for (const id of ids) {
+            if (!Object.prototype.hasOwnProperty.call(target, id)) ops.push(write(t, id, null, () => c.doc(id).delete(), true));
+          }
+          for (const id of Object.keys(target)) {
+            const body = target[id];
+            ops.push(write(t, id, body, () => c.doc(id).set(body), true));
+          }
+        }
+        refresh();
+        ops.push(this.savePresets(data.presets.core));
+        ops.push(this.saveGroupMem(cleanGroupMem(data.groupmem)));
+        return Promise.all(ops).then(r => r.every(Boolean));
       }
     };
   }
@@ -1688,8 +1831,8 @@ function groupChoices(names, extra) {
     $("sheet-in").replaceChildren();
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
   }
-  $("sheet").addEventListener("click", e => { if (e.target === $("sheet")) closeSheet(); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("sheet").hidden) closeSheet(); });
+  $("sheet").addEventListener("click", e => { if (e.target === $("sheet") && !importing) closeSheet(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("sheet").hidden && !importing) closeSheet(); });
 
   function kindSeg(prefix, kind) {
     const ub = h("input", { type: "radio", name: prefix + "-kind", id: prefix + "-kind-useby", value: "use-by", checked: kind !== "best-before" });
@@ -2031,6 +2174,108 @@ function groupChoices(names, extra) {
     });
   }
   $("manage-btn").addEventListener("click", () => { if (store) manageSheet(); });
+
+  // ---------- v12: 导入 / 导出 (move all data between devices as one text blob) ----------
+  // Both halves stay disabled until the store has read everything, so a half-loaded (empty-looking) state can
+  // never be exported, and an import never replaces data the page has not seen yet.
+  function dataReady() { return !!(store && loaded && presetsLoaded && lunchLoaded && store.ready); }
+  // Export text key without the timestamp: the box is only rewritten when the data itself changed (keeps a selection).
+  function exportKey() { return buildExport(exportState(), ""); }
+  function exportState() { return { items, history, lunch, mood, core, groupMem }; }
+  function dataSheet() {
+    const where = store && store.mode === "db" ? "云端（你的账号）" : "这台设备";
+    openSheet(inner => {
+      const outInfo = h("p", { class: "preview", "aria-live": "polite" });
+      const outBox = h("textarea", { readOnly: true, rows: 4, "aria-label": "导出的数据文字", spellcheck: false });
+      const copyMsg = h("p", { class: "data-msg", "aria-live": "polite" });   // the toast sits under the sheet's backdrop
+      const copyBtn = h("button", { type: "button", class: "btn-primary", text: "复制", onclick: () => copyExport(outBox, copyMsg) });
+      const inBox = h("textarea", { rows: 4, "aria-label": "粘贴要导入的数据", placeholder: "把另一台设备导出的文字粘贴到这里", spellcheck: false, autocomplete: "off" });
+      const inInfo = h("p", { class: "data-msg", "aria-live": "polite" });
+      const label = "用这份数据替换" + where + "的全部数据";
+      const goBtn = h("button", { type: "button", class: "btn-danger", text: label, disabled: true });
+      let parsed = null, exported = "", armed = null;
+      const doneBtn = h("button", { type: "button", class: "btn-ghost", text: "完成", onclick: () => { if (!importing) closeSheet(); } });
+      const disarm = () => { if (armed) clearTimeout(armed); armed = null; goBtn.classList.remove("armed"); goBtn.textContent = label; };
+      function paint() {
+        const ready = dataReady();
+        if (ready) {
+          const key = exportKey();
+          if (key !== exported) {   // first time ready, or the data changed while the sheet is open
+            exported = key;
+            outBox.value = buildExport(exportState(), new Date().toISOString());
+            const r = parseImport(outBox.value);
+            outInfo.textContent = "现在" + where + "上有：" + importSummary(r.counts, 0);
+          }
+        } else {
+          exported = ""; outBox.value = "";
+          outInfo.textContent = "还在读取数据，读完后才能导出和导入…";
+        }
+        copyBtn.disabled = !exported;
+        inBox.disabled = !ready || importing;
+        goBtn.disabled = !ready || importing || !parsed;
+        doneBtn.disabled = importing;
+      }
+      function onPaste() {
+        disarm();
+        const txt = inBox.value;
+        if (!txt.trim()) { parsed = null; inInfo.textContent = ""; inInfo.className = "data-msg"; paint(); return; }
+        const r = parseImport(txt);
+        parsed = r.ok ? r : null;
+        inInfo.className = "data-msg" + (r.ok ? "" : " err");
+        inInfo.textContent = r.ok ? "将导入：" + importSummary(r.counts, r.dropped) : r.error;
+        paint();
+      }
+      inBox.addEventListener("input", onPaste);
+      goBtn.addEventListener("click", () => {
+        if (!parsed || importing || !dataReady()) return;
+        if (!armed) {
+          goBtn.classList.add("armed");
+          goBtn.textContent = "再点一次：清空" + where + "现有数据并导入（不能撤销）";
+          armed = setTimeout(disarm, 5000);
+          return;
+        }
+        disarm();
+        importing = true; hideToast();   // a pending 撤销 must not re-write an item after the import
+        goBtn.textContent = "正在导入…"; paint();
+        const r = parsed;
+        Promise.resolve().then(() => store.replaceAll(r.data)).catch(e => { console.warn("import failed", e); return false; }).then(ok => {
+          importing = false;
+          if (manageRefresh === paint) closeSheet();   // only if this sheet is still the open one
+          if (ok) toast("导入完成：" + importSummary(r.counts, 0));
+          else toast("导入没有全部完成，有些数据没写进去。请检查网络后重新导入一次。");
+        });
+      });
+      inner.append(h("h3", { id: "sheet-title", text: "导入 / 导出数据" }),
+        h("p", { class: "sub", text: "把全部数据（清单、历史、午餐、心情、常用、分组）变成一段文字，复制到另一台设备再导入。" }),
+        h("h4", { class: "sec", text: "导出" }), outInfo, outBox,
+        h("div", { class: "sheet-acts" }, copyBtn), copyMsg,
+        h("h4", { class: "sec", text: "导入" }),
+        h("p", { class: "sub", text: "导入会清空" + where + "上现有的全部数据，换成粘贴的这份。不确定的话，先把上面的导出复制一份留底。" }),
+        inBox, inInfo,
+        h("div", { class: "sheet-acts" }, goBtn),
+        h("div", { class: "sheet-acts" }, doneBtn));
+      paint();
+      manageRefresh = paint;   // render() calls it: enables the sheet once loading finishes
+    });
+  }
+  async function copyExport(box, msgEl) {
+    const text = box.value;
+    if (!text) return;
+    const say = m => { toast(m); if (msgEl) msgEl.textContent = m; };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        say("已复制，可以粘贴到备忘录，或隔空投送到另一台设备");
+        return;
+      }
+    } catch (e) { /* blocked (e.g. inside a sandboxed frame): fall back to selecting the text */ }
+    box.focus(); box.select();
+    try { box.setSelectionRange(0, text.length); } catch (e) {}
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    say(ok ? "已复制，可以粘贴到备忘录，或隔空投送到另一台设备" : "这里不能自动复制：文字已全部选中，请长按选「拷贝」或按 ⌘C");
+  }
+  $("data-btn").addEventListener("click", () => { if (store) dataSheet(); });
 
   // ---------- add form ----------
   function renderQuickChips() {
