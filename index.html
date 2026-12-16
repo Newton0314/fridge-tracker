@@ -412,7 +412,7 @@ body.typing .toast { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px
       <div class="name-row">
         <div class="field">
           <label for="add-name">名称</label>
-          <input type="text" id="add-name" maxlength="60" placeholder="例如：鸡胸肉、酸奶、菠菜" enterkeyhint="done" list="name-suggest">
+          <input type="text" id="add-name" maxlength="60" placeholder="例如：鸡胸肉、酸奶、菠菜" enterkeyhint="done">
           <datalist id="name-suggest"></datalist>
         </div>
         <div class="field">
@@ -1151,6 +1151,8 @@ function importSummary(counts, dropped) {
   };
 
   const $ = id => document.getElementById(id);
+  // v12.1: touch screen (phone / tablet) — used to avoid focusing text fields, which would pop the keyboard.
+  const touchPointer = () => !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
   let items = new Map();       // id -> item body
   let history = new Map();     // history doc id -> {name, kind, count, lastUsed}
   let lunch = new Map();       // v7: "YYYY-MM-DD" (weekday) -> {type: out|delivery|home, at}
@@ -2004,8 +2006,19 @@ function importSummary(counts, dropped) {
     markChip();
   }
   // presetISO: today + days for a loose-produce preset, "" for packaged food (date comes from the package).
+  // v12.1: the past-names dropdown (datalist) is attached only while the name field has text, so an empty field
+  // focused on a phone doesn't open a suggestion list over the screen. Call after every change of the value.
+  function setAddName(v) {
+    $("add-name").value = v;
+    syncNameSuggest();
+  }
+  function syncNameSuggest() {
+    const el = $("add-name");
+    if (el.value) el.setAttribute("list", "name-suggest");
+    else el.removeAttribute("list");
+  }
   function fillFrom(name, kind, presetISO) {
-    $("add-name").value = name;
+    setAddName(name);
     setAddKind(kind);
     const r = applyPresetDate($("add-date").value, dateSrc, presetISO);
     setAddDate(r.date, r.src);
@@ -2307,7 +2320,7 @@ function importSummary(counts, dropped) {
     setAddDate(addDays(today, +c.dataset.days), "user");
     setDateMode("");
     $("add-msg").textContent = "";
-    $("add-name").focus();
+    if (!touchPointer()) $("add-name").focus();   // v12.1: on a phone this would pop the keyboard
   });
   const onDateInput = () => {
     setAddDate($("add-date").value, "user");
@@ -2319,7 +2332,7 @@ function importSummary(counts, dropped) {
   $("add-date").addEventListener("blur", () => $("date-wrap").classList.toggle("is-empty", !$("add-date").value));
   for (const r of document.querySelectorAll('input[name="add-kind"]')) r.addEventListener("change", syncDateLabel);
   // Typing the name by hand means the preset no longer describes this entry: drop its note, keep the date.
-  $("add-name").addEventListener("input", () => { if (dateMode) setDateMode(""); preselectAddGroup(false); });
+  $("add-name").addEventListener("input", () => { syncNameSuggest(); if (dateMode) setDateMode(""); preselectAddGroup(false); });
   $("add-form").addEventListener("submit", e => {
     e.preventDefault();
     const msg = $("add-msg");
@@ -2342,12 +2355,14 @@ function importSummary(counts, dropped) {
       const hid = nameId(body.name);
       if (hid) store.setHistory(hid, historyNext(history.get(hid), body.name, kind, day));
     });
-    $("add-name").value = "";
+    setAddName("");
     setAddDate("", "");
     setAddKind("use-by");
     setDateMode("");
     setAddQty(1);
-    $("add-name").focus();
+    // v12.1: desktop keeps typing the next name; a phone closes the keyboard instead of re-opening it.
+    if (touchPointer()) { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+    else $("add-name").focus();
     toast(addedToastText(body.name, body.qty, kind, date));
   });
 
@@ -2399,7 +2414,7 @@ function importSummary(counts, dropped) {
   });
   window.addEventListener("hashchange", () => { const t = tabFromHash(location.hash); if (t) showTab(t); });
   // Touch: hide the bar while the keyboard is up (text/number fields; the date field opens a picker instead).
-  if (window.matchMedia && matchMedia("(pointer: coarse)").matches) {
+  if (touchPointer()) {
     const typingField = el => el && el.matches && el.matches('input[type="text"], input[type="number"], input[type="search"], input:not([type])');
     document.addEventListener("focusin", e => { if (typingField(e.target)) document.body.classList.add("typing"); });
     document.addEventListener("focusout", () => setTimeout(() => { if (!typingField(document.activeElement)) document.body.classList.remove("typing"); }, 0));
